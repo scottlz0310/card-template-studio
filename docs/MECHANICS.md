@@ -78,7 +78,7 @@ double × 4（左・上・右・下）。n = 3 のときだけ本体の後ろに
 | 2         | CPictureObject（写真枠）                     | 位置・大きさ・形・枠線を編集。他は保持 |
 | 3         | CCaptionObject（文字項目）                   | 文字・項目・書式・枠線を編集           |
 | 4         | CDrawObject                                  | 生バイトのまま透過（編集不可）         |
-| 5         | CCMValueObject（施工管理値）                 | 位置・大きさのみ編集、中身は保持       |
+| 5         | CCMValueObject（施工管理値）                 | 位置・大きさ・表示形式を編集。他は保持 |
 | 6         | CDraftObject（参考図）                       | 生バイトのまま透過                     |
 | 7 / 8 / 9 | CDrawRect / CDrawPattern / CDrawPoly（図形） | 生バイトのまま透過（表示のみ）         |
 

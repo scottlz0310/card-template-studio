@@ -224,6 +224,62 @@ pub struct CmValueBody {
     pub ext: Option<(u32, u32, Vec<[u8; 68]>)>,
 }
 
+/// 施工管理値の表示形式（`CmValueBody.layout`）。範囲外（3 以上）は `None` とし、
+/// ユーザーが編集しない限り元の値を保持する（#74）
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CmValueLayout {
+    PerItem,
+    Horizontal,
+    Vertical,
+}
+
+impl CmValueLayout {
+    pub const ALL: [Self; 3] = [Self::PerItem, Self::Horizontal, Self::Vertical];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PerItem => "項目ごとに表示",
+            Self::Horizontal => "横に並べる",
+            Self::Vertical => "縦に並べる",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::PerItem => "項目ごと",
+            Self::Horizontal => "横",
+            Self::Vertical => "縦",
+        }
+    }
+
+    pub fn code(self) -> u32 {
+        match self {
+            Self::PerItem => 0,
+            Self::Horizontal => 1,
+            Self::Vertical => 2,
+        }
+    }
+
+    pub fn from_code(code: u32) -> Option<Self> {
+        match code {
+            0 => Some(Self::PerItem),
+            1 => Some(Self::Horizontal),
+            2 => Some(Self::Vertical),
+            _ => None,
+        }
+    }
+}
+
+impl CmValueBody {
+    pub fn layout_kind(&self) -> Option<CmValueLayout> {
+        CmValueLayout::from_code(self.layout)
+    }
+
+    pub fn set_layout_kind(&mut self, layout: CmValueLayout) {
+        self.layout = layout.code();
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Body {
     Picture(PictureBody),

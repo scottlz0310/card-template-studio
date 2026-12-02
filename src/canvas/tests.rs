@@ -958,3 +958,60 @@ fn starter_labels_fit_on_one_line_in_their_rows_for_every_division() {
         assert_eq!(checked, 5, "{name}");
     }
 }
+
+#[test]
+fn cm_value_preview_label_and_draw_cover_all_layouts() {
+    let make = |text: &str, layout: u32| tpl::CmValueBody {
+        text: tpl::SjisString::from_str(text),
+        c0: 0,
+        count: 1,
+        design_color: 0,
+        actual_color: 0,
+        border_color: 0,
+        face: tpl::string_to_fixed(tpl::DEFAULT_FACE),
+        fmt: tpl::default_format(12),
+        layout,
+        name_style: 0,
+        has_border: 1,
+        border_weight: 0,
+        x144: 0,
+        ext: None,
+    };
+
+    let cases = [
+        ("", 0, "▦ 施工管理値（項目ごと）"),
+        ("0", 1, "▦ 施工管理値（横）"),
+        ("出来形", 2, "▦ 出来形（縦）"),
+        ("0", 99, "▦ 施工管理値（形式 99）"),
+    ];
+    for (text, layout, expected) in cases {
+        let body = make(text, layout);
+        assert_eq!(super::draw::cm_value_preview_label(&body), expected);
+    }
+
+    let mut t = Template::default();
+    t.objects.push(Object::new(
+        Body::CmValue(make("0", 0)),
+        [0.1, 0.1, 2.0, 0.8],
+    ));
+    t.objects.push(Object::new(
+        Body::CmValue(make("0", 1)),
+        [0.1, 1.0, 2.0, 1.7],
+    ));
+    t.objects.push(Object::new(
+        Body::CmValue(make("0", 2)),
+        [0.1, 1.9, 2.0, 2.6],
+    ));
+    t.objects.push(Object::new(
+        Body::CmValue(make("0", 99)),
+        [0.1, 2.8, 0.15, 2.85],
+    ));
+    let mut doc = Document::new(t, "cm", None);
+    let mut view = View::default();
+    let mut st = CanvasState::default();
+    let mut tool = Tool::Select;
+    let mut h = Harness::new();
+    h.frame(|ui| {
+        show(ui, &mut doc, &mut view, &mut st, &mut tool);
+    });
+}
