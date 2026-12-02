@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- CLI オプション `--version` / `-V` および `--help` / `-h` を追加し、GUI を起動せず終了コード `0` で即終了するようにした（Refs #91）
+
+### Changed
+
+- Windows（`x86_64-pc-windows-msvc`）ビルドで CRT を静的リンク（`+crt-static`）するよう `.cargo/config.toml` を追加し、クリーン環境での `VCRUNTIME140.dll` 外部依存を解消した（Refs #91）
+- 初回起動時のウィンドウサイズを `1024×700`（`1024×768` 以下、最小 `960×600` 維持）に調整した（Refs #91）
+
 ## [0.1.5] - 2026-12-02
 
 ### Added

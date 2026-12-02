@@ -13,24 +13,94 @@ mod test_support;
 mod theme;
 mod tpl;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-fn main() -> eframe::Result<()> {
+#[derive(Debug, PartialEq, Eq)]
+enum CliAction {
+    Version,
+    Help,
+    Run {
+        screenshot: Option<PathBuf>,
+        open: Option<PathBuf>,
+    },
+}
+
+fn parse_cli_args(args: impl IntoIterator<Item = OsString>) -> CliAction {
     let mut screenshot: Option<PathBuf> = None;
     let mut open: Option<PathBuf> = None;
-    let mut args = std::env::args_os().skip(1);
-    while let Some(a) = args.next() {
+    let mut iter = args.into_iter();
+    while let Some(a) = iter.next() {
+        if a == "--version" || a == "-V" {
+            return CliAction::Version;
+        }
+        if a == "--help" || a == "-h" {
+            return CliAction::Help;
+        }
         if a == "--screenshot" {
-            screenshot = args.next().map(PathBuf::from);
+            screenshot = iter.next().map(PathBuf::from);
         } else {
             open = Some(PathBuf::from(a));
         }
     }
+    CliAction::Run { screenshot, open }
+}
+
+#[cfg(windows)]
+fn attach_parent_console_if_needed() {
+    const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const INVALID_HANDLE_VALUE: isize = -1;
+
+    unsafe extern "system" {
+        fn GetStdHandle(n_std_handle: u32) -> isize;
+        fn AttachConsole(dw_process_id: u32) -> i32;
+    }
+
+    // パイプやファイルへのリダイレクトが無いときだけ親コンソールへ接続する
+    let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    if handle == 0 || handle == INVALID_HANDLE_VALUE {
+        unsafe {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_parent_console_if_needed() {}
+
+fn print_cli_message(msg: &str) {
+    use std::io::Write;
+    attach_parent_console_if_needed();
+    let _ = writeln!(std::io::stdout(), "{msg}");
+    let _ = std::io::stdout().flush();
+}
+
+fn main() -> eframe::Result<()> {
+    let (screenshot, open) = match parse_cli_args(std::env::args_os().skip(1)) {
+        CliAction::Version => {
+            print_cli_message(&format!(
+                "{} {}",
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION")
+            ));
+            return Ok(());
+        }
+        CliAction::Help => {
+            print_cli_message(&format!(
+                "{} {}\n\n使い方:\n  card-template-studio [FILE]\n  card-template-studio --screenshot <PNG> [FILE]\n  card-template-studio --version\n  card-template-studio --help",
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION")
+            ));
+            return Ok(());
+        }
+        CliAction::Run { screenshot, open } => (screenshot, open),
+    };
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("カードテンプレート工房")
-        .with_inner_size([1440.0, 900.0])
+        .with_inner_size([1024.0, 700.0])
         .with_min_inner_size([960.0, 600.0]);
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(icon);
@@ -148,5 +218,45 @@ fn load_app_icon() -> Option<egui::IconData> {
             })
         }
         Err(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn parse_cli_args_handles_version_help_screenshot_and_file() {
+        let cases: &[(&[&str], CliAction)] = &[
+            (
+                &[],
+                CliAction::Run {
+                    screenshot: None,
+                    open: None,
+                },
+            ),
+            (&["--version"], CliAction::Version),
+            (&["-V"], CliAction::Version),
+            (&["--help"], CliAction::Help),
+            (&["-h"], CliAction::Help),
+            (
+                &["--screenshot", "out.png", "sample.TPL"],
+                CliAction::Run {
+                    screenshot: Some(PathBuf::from("out.png")),
+                    open: Some(PathBuf::from("sample.TPL")),
+                },
+            ),
+            (
+                &["sample.TPL"],
+                CliAction::Run {
+                    screenshot: None,
+                    open: Some(PathBuf::from("sample.TPL")),
+                },
+            ),
+        ];
+        for (input, expected) in cases {
+            let actual = parse_cli_args(input.iter().map(OsString::from));
+            assert_eq!(&actual, expected, "args = {input:?}");
+        }
     }
 }
