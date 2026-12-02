@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-02
+
 ### Added
 
 - 施工管理値（`CmValueBody`）の「表示形式」（項目ごとに表示／横に並べる／縦に並べる）をプロパティ欄から切り替えられるようにした（単一選択・複数選択のまとめて変更・Undo 1 回に対応し、未知の形式値や表示形式以外の設定は保持する）。キャンバスのプレビューも、薄い区切り線と形式名付きラベルで表示形式の違いが分かるようにした（Refs #74）
@@ -104,7 +106,8 @@
 - 文字項目の「表示する文字」「項目名」に cp932 で表せない文字（絵文字など）を入力すると、`&#128512;` のような文字列に化けて警告も消えていたのを、入力を受け付けず警告を出すようにした（#16）。
 - プロパティ欄とダイアログの ComboBox・文字入力欄に、支援技術から見える名前（アクセシブルネーム）を付けた。画面操作のテストのアクセシビリティ検査を有効にし、新しい未対応が入らないようにした（#17）。
 
-[Unreleased]: https://github.com/scottlz0310/card-template-studio/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/scottlz0310/card-template-studio/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/scottlz0310/card-template-studio/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/scottlz0310/card-template-studio/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/scottlz0310/card-template-studio/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/scottlz0310/card-template-studio/compare/v0.1.1...v0.1.2
