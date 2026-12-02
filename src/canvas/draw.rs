@@ -227,30 +227,72 @@ pub(super) fn draw_object(
                 placeholder,
             );
         }
-        Body::CmValue(c) => {
-            p.rect(
-                r,
-                0.0,
-                Color32::from_rgb(0xf6, 0xf3, 0xe8),
-                Stroke::new(1.0, Color32::from_rgb(0xb0, 0x9a, 0x5a)),
-                StrokeKind::Inside,
-            );
-            let mut label = c.text.to_string_lossy();
-            if label.is_empty() || label == "0" {
-                label = "施工管理値".into();
-            }
-            draw_caption_text(
-                p,
-                xf,
-                r,
-                &tpl::fixed_to_string(&c.face),
-                &c.fmt,
-                &format!("▦ {label}"),
-                true,
-            );
-        }
+        Body::CmValue(c) => draw_cm_value(p, xf, c, r),
         Body::Passthrough(_) => draw_passthrough(p, xf, o, r),
     }
+}
+
+pub(super) fn cm_value_preview_label(c: &tpl::CmValueBody) -> String {
+    let mut base = c.text.to_string_lossy();
+    if base.is_empty() || base == "0" {
+        base = "施工管理値".into();
+    }
+    match c.layout_kind() {
+        Some(layout) => format!("▦ {base}（{}）", layout.short_label()),
+        None => format!("▦ {base}（形式 {}）", c.layout),
+    }
+}
+
+/// 施工管理値の簡易プレビュー。表示形式（項目ごと／横／縦）の違いが分かるよう、
+/// 薄い区切り線と形式名付きラベルを描く（本体の自動文字サイズ調整までは再現しない）。
+fn draw_cm_value(p: &egui::Painter, xf: &Xf, c: &tpl::CmValueBody, r: Rect) {
+    p.rect(
+        r,
+        0.0,
+        Color32::from_rgb(0xf6, 0xf3, 0xe8),
+        Stroke::new(1.0, Color32::from_rgb(0xb0, 0x9a, 0x5a)),
+        StrokeKind::Inside,
+    );
+    if r.width() >= 12.0 && r.height() >= 12.0 {
+        let guide = Stroke::new(1.0, Color32::from_rgb(0xd8, 0xc9, 0x98));
+        match c.layout_kind() {
+            Some(tpl::CmValueLayout::PerItem) => {
+                // 項目ごとに縦に積むイメージ（上下 2 段＋左見出し線）
+                let mid_y = r.center().y;
+                let left_x = r.left() + r.width() * 0.25;
+                p.line_segment([pos2(r.left(), mid_y), pos2(r.right(), mid_y)], guide);
+                p.line_segment([pos2(left_x, r.top()), pos2(left_x, r.bottom())], guide);
+            }
+            Some(tpl::CmValueLayout::Horizontal) => {
+                // 項目を横に並べる表のイメージ（見出し行＋縦の列区切り）
+                let header_y = r.top() + r.height() * 0.3;
+                p.line_segment([pos2(r.left(), header_y), pos2(r.right(), header_y)], guide);
+                for k in 1..=2 {
+                    let x = r.left() + r.width() * (k as f32 / 3.0);
+                    p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], guide);
+                }
+            }
+            Some(tpl::CmValueLayout::Vertical) => {
+                // 項目を縦に並べる表のイメージ（左見出し列＋横の行区切り）
+                let header_x = r.left() + r.width() * 0.3;
+                p.line_segment([pos2(header_x, r.top()), pos2(header_x, r.bottom())], guide);
+                for k in 1..=2 {
+                    let y = r.top() + r.height() * (k as f32 / 3.0);
+                    p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], guide);
+                }
+            }
+            None => {}
+        }
+    }
+    draw_caption_text(
+        p,
+        xf,
+        r,
+        &tpl::fixed_to_string(&c.face),
+        &c.fmt,
+        &cm_value_preview_label(c),
+        true,
+    );
 }
 
 /// 影のずれ。向きは右から反時計回りの度（0 右 / 90 上 / 270 下）。画面は下が正なので y を反転する

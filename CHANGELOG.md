@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- 施工管理値（`CmValueBody`）の「表示形式」（項目ごとに表示／横に並べる／縦に並べる）をプロパティ欄から切り替えられるようにした（単一選択・複数選択のまとめて変更・Undo 1 回に対応し、未知の形式値や表示形式以外の設定は保持する）。キャンバスのプレビューも、薄い区切り線と形式名付きラベルで表示形式の違いが分かるようにした（Refs #74）
+
 ### Changed
 
 - `release.yml` と `prepare-release.yml` の `release-automate` 参照を `v3.3.0` に更新し、`release.yml` に独自定義していた `notify-scoop-bucket` ジョブ（`workflow_dispatch`）を廃止して `reusable-finalize-release.yml` の `notify_scoop_bucket: true`（`repository_dispatch`）へ移行

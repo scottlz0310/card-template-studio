@@ -873,3 +873,49 @@ fn new_part_defaults_match_the_real_app() {
         assert_eq!(fixed_to_string(&c.face), DEFAULT_FACE);
     }
 }
+
+#[test]
+fn cm_value_layout_conversion_and_roundtrip_preserve_other_fields() {
+    let cases = [
+        (
+            0u32,
+            Some(CmValueLayout::PerItem),
+            "項目ごとに表示",
+            "項目ごと",
+        ),
+        (1, Some(CmValueLayout::Horizontal), "横に並べる", "横"),
+        (2, Some(CmValueLayout::Vertical), "縦に並べる", "縦"),
+    ];
+    for (code, expected, label, short) in cases {
+        let kind = CmValueLayout::from_code(code);
+        assert_eq!(kind, expected);
+        let kind = kind.unwrap();
+        assert_eq!(kind.code(), code);
+        assert_eq!(kind.label(), label);
+        assert_eq!(kind.short_label(), short);
+    }
+    for unknown in [3u32, 99, u32::MAX] {
+        assert_eq!(CmValueLayout::from_code(unknown), None);
+    }
+
+    let mut obj = cm_value(2);
+    let orig = match &obj.body {
+        Body::CmValue(c) => c.clone(),
+        _ => unreachable!(),
+    };
+    if let Body::CmValue(c) = &mut obj.body {
+        c.set_layout_kind(CmValueLayout::Vertical);
+    }
+    let mut t = Template::default();
+    t.objects.push(obj);
+    let back = Template::parse(&t.to_bytes()).unwrap();
+    let Body::CmValue(after) = &back.objects[0].body else {
+        unreachable!()
+    };
+    assert_eq!(after.layout, 2);
+    assert_eq!(after.layout_kind(), Some(CmValueLayout::Vertical));
+    // 表示形式以外はすべて保持される（c0・x144・差の入力行を含む）
+    let mut expected = orig;
+    expected.layout = 2;
+    assert_eq!(*after, expected);
+}

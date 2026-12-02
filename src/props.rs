@@ -130,7 +130,7 @@ pub fn show(ui: &mut egui::Ui, doc: &mut Document, focus_text: &mut bool) {
         many => {
             ui.label(RichText::new(format!("{} 個を選択中", many.len())).heading());
             ui.label("下の「配置」でまとめて揃えられます。共通の書式もここで変えられます。");
-            multi_caption_props(ui, doc);
+            multi_props(ui, doc);
         }
     }
 }
@@ -257,10 +257,7 @@ fn object_props(ui: &mut egui::Ui, doc: &mut Document, i: usize, focus_text: &mu
             add_row_button(ui, doc);
         }
         Body::Picture(_) => picture_props(ui, doc, i),
-        Body::CmValue(_) => {
-            section(ui, "施工管理値");
-            ui.label("施工管理値の表です。位置と大きさを変えられます。中身の設定は元のファイルのまま保持します。");
-        }
+        Body::CmValue(_) => cm_value_props(ui, doc, i),
         Body::Passthrough(_) => {
             section(ui, "保持のみ");
             ui.label("🔒 この図形・部品は、本体で作られたままのバイト列を保持して書き戻します。");
@@ -337,6 +334,63 @@ fn picture_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
     );
     ui.label(
         RichText::new("写真枠のその他の設定は、元のファイルの値をそのまま保持します。")
+            .small()
+            .weak(),
+    );
+}
+
+fn cm_value_mut(doc: &mut Document, i: usize) -> &mut tpl::CmValueBody {
+    match &mut doc.template.objects[i].body {
+        Body::CmValue(c) => c,
+        _ => unreachable!("施工管理値ではありません"),
+    }
+}
+
+fn cm_value_ref(doc: &Document, i: usize) -> &tpl::CmValueBody {
+    match &doc.template.objects[i].body {
+        Body::CmValue(c) => c,
+        _ => unreachable!("施工管理値ではありません"),
+    }
+}
+
+fn cm_value_layout_selector(ui: &mut egui::Ui, current: &mut Option<tpl::CmValueLayout>) {
+    ui.label("表示形式");
+    ui.horizontal_wrapped(|ui| {
+        for layout in tpl::CmValueLayout::ALL {
+            ui.selectable_value(current, Some(layout), layout.label());
+        }
+    });
+}
+
+fn cm_value_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
+    section(ui, "施工管理値");
+    ui.label("施工管理値の表です。表示形式を切り替えられます。");
+    let raw_layout = cm_value_ref(doc, i).layout;
+    let before = cm_value_ref(doc, i).layout_kind();
+    let mut chosen = before;
+    cm_value_layout_selector(ui, &mut chosen);
+    if chosen != before
+        && let Some(next) = chosen
+    {
+        doc.checkpoint(Some(&format!("cm-layout-{i}")));
+        cm_value_mut(doc, i).set_layout_kind(next);
+    }
+    if before.is_none() {
+        ui.label(
+            RichText::new(format!(
+                "現在のファイル値: {raw_layout}（未知の値。変更しない限り保持します）"
+            ))
+            .small()
+            .weak(),
+        );
+    }
+    ui.label(
+        RichText::new("「横に並べる」「縦に並べる」では、本体側で枠に収まるよう文字サイズが自動調整されることがあります。")
+            .small()
+            .weak(),
+    );
+    ui.label(
+        RichText::new("表示形式以外の設定は、元のファイルの値をそのまま保持します。")
             .small()
             .weak(),
     );
@@ -817,7 +871,45 @@ fn add_row_button(ui: &mut egui::Ui, doc: &mut Document) {
     }
 }
 
-fn multi_caption_props(ui: &mut egui::Ui, doc: &mut Document) {
+fn cm_value_props_multi(ui: &mut egui::Ui, doc: &mut Document, idx: &[usize]) {
+    let cms: Vec<usize> = idx
+        .iter()
+        .copied()
+        .filter(|&i| matches!(doc.template.objects[i].body, Body::CmValue(_)))
+        .collect();
+    let Some(&first) = cms.first() else {
+        return;
+    };
+    section(ui, "施工管理値（まとめて変更）");
+    let first_kind = cm_value_ref(doc, first).layout_kind();
+    let before = if cms
+        .iter()
+        .all(|&i| cm_value_ref(doc, i).layout_kind() == first_kind)
+    {
+        first_kind
+    } else {
+        None
+    };
+    let mut chosen = before;
+    cm_value_layout_selector(ui, &mut chosen);
+    if chosen != before
+        && let Some(next) = chosen
+    {
+        doc.checkpoint(Some(&format!("cm-layout-{cms:?}")));
+        for &i in &cms {
+            cm_value_mut(doc, i).set_layout_kind(next);
+        }
+    }
+    if before.is_none() {
+        ui.label(
+            RichText::new("選択中の部品で表示形式が異なるか、未知の値が含まれています。選ぶとまとめて揃えます。")
+                .small()
+                .weak(),
+        );
+    }
+}
+
+fn multi_props(ui: &mut egui::Ui, doc: &mut Document) {
     let sel: Vec<usize> = doc.selected_editable();
     if sel
         .iter()
@@ -828,6 +920,7 @@ fn multi_caption_props(ui: &mut egui::Ui, doc: &mut Document) {
         border_props_multi(ui, doc, &sel);
         add_row_button(ui, doc);
     }
+    cm_value_props_multi(ui, doc, &sel);
 }
 
 #[cfg(test)]
@@ -1532,5 +1625,146 @@ mod tests {
         h.state_mut().focus_text = true;
         h.run();
         assert!(!h.state().focus_text);
+    }
+
+    fn cm_value_with(layout: u32, x: f64) -> Object {
+        let mut obj = cm_value();
+        obj.tag_version = 2;
+        obj.rect = [x, 3.0, x + 2.0, 3.5];
+        if let Body::CmValue(c) = &mut obj.body {
+            c.c0 = 7;
+            c.count = 3;
+            c.design_color = 0x00ff_0000;
+            c.actual_color = 0x0000_00ff;
+            c.border_color = 0x0011_2233;
+            c.layout = layout;
+            c.name_style = 2;
+            c.has_border = 1;
+            c.border_weight = 1;
+            c.x144 = 9;
+            c.ext = Some((1, 1, vec![[0x5a; 68]]));
+        }
+        obj
+    }
+
+    fn cm_value_body(h: &Harness<'_, State>, i: usize) -> CmValueBody {
+        match &h.state().doc.template.objects[i].body {
+            Body::CmValue(c) => c.clone(),
+            other => panic!("施工管理値ではありません: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cm_value_layout_can_be_changed_and_undone_while_preserving_other_fields() {
+        let mut h = harness(vec![cm_value_with(0, 0.0)], &[0]);
+        let before = cm_value_body(&h, 0);
+
+        h.get_by_label("横に並べる").click();
+        h.run();
+        let after_h = cm_value_body(&h, 0);
+        assert_eq!(after_h.layout, 1);
+        let mut expected = before.clone();
+        expected.layout = 1;
+        assert_eq!(after_h, expected, "表示形式以外の項目は不変");
+
+        // 同じ操作キーなので連続切替でも Undo 1 回で元に戻る
+        h.get_by_label("縦に並べる").click();
+        h.run();
+        assert_eq!(cm_value_body(&h, 0).layout, 2);
+
+        h.state_mut().doc.undo();
+        assert_eq!(cm_value_body(&h, 0), before);
+    }
+
+    #[test]
+    fn cm_value_unknown_layout_is_preserved_until_changed() {
+        let mut h = harness(vec![cm_value_with(99, 0.0)], &[0]);
+        h.run();
+        assert_eq!(
+            cm_value_body(&h, 0).layout,
+            99,
+            "開いただけでは未知の値を書き換えない"
+        );
+        assert!(!h.state().doc.dirty);
+        h.get_by_label_contains("現在のファイル値: 99");
+
+        h.get_by_label("項目ごとに表示").click();
+        h.run();
+        assert_eq!(cm_value_body(&h, 0).layout, 0);
+        assert!(h.state().doc.dirty);
+    }
+
+    #[test]
+    fn multi_selection_updates_all_cm_values_in_one_undo() {
+        let objects = vec![
+            cm_value_with(0, 0.0),
+            caption("工種", "工種", false, 0.0),
+            cm_value_with(2, 2.2),
+        ];
+        let mut h = harness(objects, &[0, 1, 2]);
+        h.get_by_label("施工管理値（まとめて変更）");
+        h.get_by_label_contains("表示形式が異なる");
+
+        h.get_by_label("横に並べる").click();
+        h.run();
+        assert_eq!(cm_value_body(&h, 0).layout, 1);
+        assert_eq!(cm_value_body(&h, 2).layout, 1);
+        assert!(h.query_by_label_contains("表示形式が異なる").is_none());
+
+        h.state_mut().doc.undo();
+        assert_eq!(cm_value_body(&h, 0).layout, 0);
+        assert_eq!(cm_value_body(&h, 2).layout, 2);
+    }
+
+    #[test]
+    fn saving_breaks_cm_value_layout_undo_coalesce_for_single_and_multi_selection() {
+        let tmp = crate::test_support::TempDir::new("cm-layout-save-undo");
+
+        // 単一選択: 0 -> 1 -> 保存 -> 2 -> Undo 1 回で保存した 1 に戻る
+        let mut h = harness(vec![cm_value_with(0, 0.0)], &[0]);
+        h.get_by_label("横に並べる").click();
+        h.run();
+        assert_eq!(cm_value_body(&h, 0).layout, 1);
+        h.state_mut()
+            .doc
+            .save_to(&tmp.path().join("single.TPL"))
+            .expect("save single");
+        h.get_by_label("縦に並べる").click();
+        h.run();
+        assert_eq!(cm_value_body(&h, 0).layout, 2);
+        h.state_mut().doc.undo();
+        assert_eq!(cm_value_body(&h, 0).layout, 1);
+        h.state_mut().doc.undo();
+        assert_eq!(cm_value_body(&h, 0).layout, 0);
+
+        // 複数選択: [0, 2] -> [1, 1] -> 保存 -> [2, 2] -> Undo 1 回で保存した [1, 1] に戻る
+        let objects = vec![cm_value_with(0, 0.0), cm_value_with(2, 2.2)];
+        let mut h = harness(objects, &[0, 1]);
+        h.get_by_label("横に並べる").click();
+        h.run();
+        assert_eq!(
+            (cm_value_body(&h, 0).layout, cm_value_body(&h, 1).layout),
+            (1, 1)
+        );
+        h.state_mut()
+            .doc
+            .save_to(&tmp.path().join("multi.TPL"))
+            .expect("save multi");
+        h.get_by_label("縦に並べる").click();
+        h.run();
+        assert_eq!(
+            (cm_value_body(&h, 0).layout, cm_value_body(&h, 1).layout),
+            (2, 2)
+        );
+        h.state_mut().doc.undo();
+        assert_eq!(
+            (cm_value_body(&h, 0).layout, cm_value_body(&h, 1).layout),
+            (1, 1)
+        );
+        h.state_mut().doc.undo();
+        assert_eq!(
+            (cm_value_body(&h, 0).layout, cm_value_body(&h, 1).layout),
+            (0, 2)
+        );
     }
 }
