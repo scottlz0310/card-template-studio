@@ -277,6 +277,7 @@ impl Document {
             self.name = stem.to_string_lossy().into_owned();
         }
         self.dirty = false;
+        self.coalesce = None;
         Ok(())
     }
 

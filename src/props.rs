@@ -1629,6 +1629,7 @@ mod tests {
 
     fn cm_value_with(layout: u32, x: f64) -> Object {
         let mut obj = cm_value();
+        obj.tag_version = 2;
         obj.rect = [x, 3.0, x + 2.0, 3.5];
         if let Body::CmValue(c) = &mut obj.body {
             c.c0 = 7;
@@ -1713,5 +1714,57 @@ mod tests {
         h.state_mut().doc.undo();
         assert_eq!(cm_value_body(&h, 0).layout, 0);
         assert_eq!(cm_value_body(&h, 2).layout, 2);
+    }
+
+    #[test]
+    fn saving_breaks_cm_value_layout_undo_coalesce_for_single_and_multi_selection() {
+        let tmp = crate::test_support::TempDir::new("cm-layout-save-undo");
+
+        // 単一選択: 0 -> 1 -> 保存 -> 2 -> Undo 1 回で保存した 1 に戻る
+        let mut h = harness(vec![cm_value_with(0, 0.0)], &[0]);
+        h.get_by_label("横に並べる").click();
+        h.run();
+        assert_eq!(cm_value_body(&h, 0).layout, 1);
+        h.state_mut()
+            .doc
+            .save_to(&tmp.path().join("single.TPL"))
+            .expect("save single");
+        h.get_by_label("縦に並べる").click();
+        h.run();
+        assert_eq!(cm_value_body(&h, 0).layout, 2);
+        h.state_mut().doc.undo();
+        assert_eq!(cm_value_body(&h, 0).layout, 1);
+        h.state_mut().doc.undo();
+        assert_eq!(cm_value_body(&h, 0).layout, 0);
+
+        // 複数選択: [0, 2] -> [1, 1] -> 保存 -> [2, 2] -> Undo 1 回で保存した [1, 1] に戻る
+        let objects = vec![cm_value_with(0, 0.0), cm_value_with(2, 2.2)];
+        let mut h = harness(objects, &[0, 1]);
+        h.get_by_label("横に並べる").click();
+        h.run();
+        assert_eq!(
+            (cm_value_body(&h, 0).layout, cm_value_body(&h, 1).layout),
+            (1, 1)
+        );
+        h.state_mut()
+            .doc
+            .save_to(&tmp.path().join("multi.TPL"))
+            .expect("save multi");
+        h.get_by_label("縦に並べる").click();
+        h.run();
+        assert_eq!(
+            (cm_value_body(&h, 0).layout, cm_value_body(&h, 1).layout),
+            (2, 2)
+        );
+        h.state_mut().doc.undo();
+        assert_eq!(
+            (cm_value_body(&h, 0).layout, cm_value_body(&h, 1).layout),
+            (1, 1)
+        );
+        h.state_mut().doc.undo();
+        assert_eq!(
+            (cm_value_body(&h, 0).layout, cm_value_body(&h, 1).layout),
+            (0, 2)
+        );
     }
 }
