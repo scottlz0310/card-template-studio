@@ -47,18 +47,52 @@ fn parse_cli_args(args: impl IntoIterator<Item = OsString>) -> CliAction {
     CliAction::Run { screenshot, open }
 }
 
+#[cfg(windows)]
+fn attach_parent_console_if_needed() {
+    const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const INVALID_HANDLE_VALUE: isize = -1;
+
+    unsafe extern "system" {
+        fn GetStdHandle(n_std_handle: u32) -> isize;
+        fn AttachConsole(dw_process_id: u32) -> i32;
+    }
+
+    // パイプやファイルへのリダイレクトが無いときだけ親コンソールへ接続する
+    let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    if handle == 0 || handle == INVALID_HANDLE_VALUE {
+        unsafe {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_parent_console_if_needed() {}
+
+fn print_cli_message(msg: &str) {
+    use std::io::Write;
+    attach_parent_console_if_needed();
+    let _ = writeln!(std::io::stdout(), "{msg}");
+    let _ = std::io::stdout().flush();
+}
+
 fn main() -> eframe::Result<()> {
     let (screenshot, open) = match parse_cli_args(std::env::args_os().skip(1)) {
         CliAction::Version => {
-            println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+            print_cli_message(&format!(
+                "{} {}",
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION")
+            ));
             return Ok(());
         }
         CliAction::Help => {
-            println!(
+            print_cli_message(&format!(
                 "{} {}\n\n使い方:\n  card-template-studio [FILE]\n  card-template-studio --screenshot <PNG> [FILE]\n  card-template-studio --version\n  card-template-studio --help",
                 env!("CARGO_PKG_NAME"),
                 env!("CARGO_PKG_VERSION")
-            );
+            ));
             return Ok(());
         }
         CliAction::Run { screenshot, open } => (screenshot, open),
