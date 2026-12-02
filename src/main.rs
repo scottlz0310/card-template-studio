@@ -13,24 +13,60 @@ mod test_support;
 mod theme;
 mod tpl;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-fn main() -> eframe::Result<()> {
+#[derive(Debug, PartialEq, Eq)]
+enum CliAction {
+    Version,
+    Help,
+    Run {
+        screenshot: Option<PathBuf>,
+        open: Option<PathBuf>,
+    },
+}
+
+fn parse_cli_args(args: impl IntoIterator<Item = OsString>) -> CliAction {
     let mut screenshot: Option<PathBuf> = None;
     let mut open: Option<PathBuf> = None;
-    let mut args = std::env::args_os().skip(1);
-    while let Some(a) = args.next() {
+    let mut iter = args.into_iter();
+    while let Some(a) = iter.next() {
+        if a == "--version" || a == "-V" {
+            return CliAction::Version;
+        }
+        if a == "--help" || a == "-h" {
+            return CliAction::Help;
+        }
         if a == "--screenshot" {
-            screenshot = args.next().map(PathBuf::from);
+            screenshot = iter.next().map(PathBuf::from);
         } else {
             open = Some(PathBuf::from(a));
         }
     }
+    CliAction::Run { screenshot, open }
+}
+
+fn main() -> eframe::Result<()> {
+    let (screenshot, open) = match parse_cli_args(std::env::args_os().skip(1)) {
+        CliAction::Version => {
+            println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        CliAction::Help => {
+            println!(
+                "{} {}\n\n使い方:\n  card-template-studio [FILE]\n  card-template-studio --screenshot <PNG> [FILE]\n  card-template-studio --version\n  card-template-studio --help",
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION")
+            );
+            return Ok(());
+        }
+        CliAction::Run { screenshot, open } => (screenshot, open),
+    };
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("カードテンプレート工房")
-        .with_inner_size([1440.0, 900.0])
+        .with_inner_size([1024.0, 700.0])
         .with_min_inner_size([960.0, 600.0]);
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(icon);
@@ -148,5 +184,45 @@ fn load_app_icon() -> Option<egui::IconData> {
             })
         }
         Err(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn parse_cli_args_handles_version_help_screenshot_and_file() {
+        let cases: &[(&[&str], CliAction)] = &[
+            (
+                &[],
+                CliAction::Run {
+                    screenshot: None,
+                    open: None,
+                },
+            ),
+            (&["--version"], CliAction::Version),
+            (&["-V"], CliAction::Version),
+            (&["--help"], CliAction::Help),
+            (&["-h"], CliAction::Help),
+            (
+                &["--screenshot", "out.png", "sample.TPL"],
+                CliAction::Run {
+                    screenshot: Some(PathBuf::from("out.png")),
+                    open: Some(PathBuf::from("sample.TPL")),
+                },
+            ),
+            (
+                &["sample.TPL"],
+                CliAction::Run {
+                    screenshot: None,
+                    open: Some(PathBuf::from("sample.TPL")),
+                },
+            ),
+        ];
+        for (input, expected) in cases {
+            let actual = parse_cli_args(input.iter().map(OsString::from));
+            assert_eq!(&actual, expected, "args = {input:?}");
+        }
     }
 }
