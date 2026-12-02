@@ -8,6 +8,7 @@
 
 ### Changed
 
+- README の Scoop 導入手順について、ショートカットの作成先をスタートメニューの「Scoop Apps」フォルダと明記し、検索索引の反映に数分かかる場合がある旨を追記
 - `release.yml` と `prepare-release.yml` の `release-automate` 参照を `v3.3.0` に更新し、`release.yml` に独自定義していた `notify-scoop-bucket` ジョブ（`workflow_dispatch`）を廃止して `reusable-finalize-release.yml` の `notify_scoop_bucket: true`（`repository_dispatch`）へ移行
 
 ### Fixed
