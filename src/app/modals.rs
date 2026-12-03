@@ -39,29 +39,37 @@ impl StudioApp {
                         "是正前後写真（写真枠 2 つを並べ、それぞれの下に項目の行を置く）",
                     );
                     ui.radio_value(&mut start, Start::Blank, "白紙から始める");
-                    if start == Start::Corrective {
-                        corrective_editor(ui, ctx, &mut corrective);
+                    let header = Header {
+                        cols: layout.0,
+                        rows: layout.1,
+                        orientation: layout.2 as u32,
+                        ..Header::default()
+                    };
+                    // 是正前後写真は、作る前にカードへ収まるかを確かめ、収まらなければ理由を出して作らせない
+                    let corrective_template = (start == Start::Corrective).then(|| {
+                        corrective_editor(ui, ctx, &mut corrective, &header);
+                        corrective.template(header.clone())
+                    });
+                    if let Some(Err(e)) = &corrective_template {
+                        ui.colored_label(crate::theme::Colors::of_ui(ui).error, e);
                     }
                     if let Some(e) = &error {
                         ui.colored_label(crate::theme::Colors::of_ui(ui).error, e);
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        let ready = start != Start::Corrective || !corrective.before.is_empty();
+                        let ready = match &corrective_template {
+                            Some(t) => t.is_ok() && !corrective.before.is_empty(),
+                            None => true,
+                        };
                         if ui.add_enabled(ready, egui::Button::new("作成")).clicked() {
                             match validate_name(&name) {
                                 Ok(()) => {
-                                    let header = Header {
-                                        cols: layout.0,
-                                        rows: layout.1,
-                                        orientation: layout.2 as u32,
-                                        ..Header::default()
-                                    };
-                                    let template = match start {
-                                        Start::Fields => doc::starter_template(header),
-                                        Start::Corrective => corrective.template(header),
-                                        Start::Blank => Template {
-                                            header,
+                                    let template = match (start, corrective_template) {
+                                        (Start::Corrective, Some(Ok(t))) => t,
+                                        (Start::Fields, _) => doc::starter_template(header.clone()),
+                                        _ => Template {
+                                            header: header.clone(),
                                             ..Default::default()
                                         },
                                     };
@@ -266,7 +274,12 @@ impl StudioApp {
 }
 
 /// 是正前後写真レイアウトの項目（是正前・是正後）と、写真の下に確保する行数
-fn corrective_editor(ui: &mut egui::Ui, ctx: &egui::Context, spec: &mut CorrectiveSpec) {
+fn corrective_editor(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    spec: &mut CorrectiveSpec,
+    header: &Header,
+) {
     // 一覧が 2 つ並んでも、作成・取消のボタンが画面の外に出ないよう、一覧ごとの高さを抑える
     let list_height = ((ctx.content_rect().height() - 520.0) / 2.0).clamp(60.0, 240.0);
     ui.add_space(4.0);
@@ -305,6 +318,9 @@ fn corrective_editor(ui: &mut egui::Ui, ctx: &egui::Context, spec: &mut Correcti
             let label = ui.label("写真の下に確保する行数");
             ui.add(egui::DragValue::new(&mut spec.rows).range(min..=TABLE_MAX_ROWS))
                 .labelled_by(label.id);
+            if let Some(max) = crate::corrective::max_rows(header) {
+                ui.label(format!("（このカードでは {max} 行まで）"));
+            }
         });
         ui.label(
             "写真は 4:3 で、行の領域を除いた高さと列の幅に収まる大きさになります（本体と同じ）。",

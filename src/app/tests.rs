@@ -362,6 +362,38 @@ fn new_template_dialog_needs_a_corrective_item() {
     );
 }
 
+/// 横 4×縦 5 の横向きに 6 行の是正前後写真は収まらないので、理由を出して作らせない
+#[test]
+fn new_template_dialog_refuses_corrective_layout_that_does_not_fit() {
+    let six = [
+        "工種",
+        "種別",
+        "細別",
+        "写真タイトル",
+        "撮影箇所",
+        "撮影年月日",
+    ];
+    let mut h = harness();
+    app(&mut h).modal = Some(Modal::NewTemplate {
+        name: "是正".into(),
+        layout: (4, 5, false),
+        start: Start::Corrective,
+        corrective: CorrectiveSpec {
+            before: six.iter().map(|f| doc::TableRow::new(*f)).collect(),
+            rows: 6,
+            ..CorrectiveSpec::default()
+        },
+        error: None,
+    });
+    h.run();
+    h.get_by_label_contains("確保できるのは");
+    assert!(h.get_by_label("作成").accesskit_node().is_disabled());
+    h.get_by_label("作成").click();
+    h.run();
+    assert!(matches!(app(&mut h).modal, Some(Modal::NewTemplate { .. })));
+    assert_ne!(app(&mut h).doc.name, "是正", "作られていない");
+}
+
 #[test]
 fn new_template_dialog_rejects_bad_name_and_can_be_cancelled() {
     let mut h = harness();

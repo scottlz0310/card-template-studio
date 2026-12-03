@@ -4,7 +4,7 @@
 //! （`tests/fixtures/corrective/`、`docs/MECHANICS.md` の「是正前後写真レイアウト」）。
 
 use crate::doc::TableRow;
-use crate::layout::a4_division;
+use crate::layout::{a4_division, layout_label};
 #[cfg(test)]
 use crate::tpl::KIND_PICTURE;
 use crate::tpl::{Body, CaptionBody, Header, Object, PictureBody, SjisString, Template};
@@ -24,7 +24,8 @@ const PHOTO_ASPECT: f64 = 0.75;
 /// 項目名の列は、いちばん長い項目名の cp932 のバイト数 × 6pt に、これを足した幅
 const LABEL_PAD: f64 = 0.1;
 const FONT_SIZE_PT: u16 = 12;
-/// 本体で確かめていない小さなカードのための下限・上限（このアプリの決め事）
+/// 本体で確かめていない小さなカードのための下限・上限（このアプリの決め事）。
+/// 写真の高さがこれより小さくなる組み合わせは作らない
 const MIN_PHOTO_HEIGHT: f64 = 0.3;
 const LABEL_MAX_RATIO: f64 = 0.5;
 
@@ -76,7 +77,7 @@ impl CorrectiveSpec {
         self.rows.max(self.min_rows())
     }
 
-    pub fn template(&self, header: Header) -> Template {
+    pub fn template(&self, header: Header) -> Result<Template, String> {
         corrective_template(
             header,
             &self.before_fields(),
@@ -86,19 +87,50 @@ impl CorrectiveSpec {
     }
 }
 
+/// このカードに、写真の高さ `MIN_PHOTO_HEIGHT` 以上を保って確保できる行数。
+/// カードの幅が足りず、行が無くても写真が収まらないときは `None`
+pub fn max_rows(header: &Header) -> Option<usize> {
+    let (w, h) = a4_division(header);
+    if column_width(w) * PHOTO_ASPECT < MIN_PHOTO_HEIGHT {
+        return None;
+    }
+    let free = h - 2.0 * MARGIN - BOTTOM - MIN_PHOTO_HEIGHT;
+    // 浮動小数の誤差で、ちょうど収まる行数を落とさないよう少し足す
+    Some(((free + 1e-9) / ROW_HEIGHT).floor().max(0.0) as usize)
+}
+
+fn column_width(card_w: f64) -> f64 {
+    (card_w - 2.0 * MARGIN - COLUMN_GAP) / 2.0
+}
+
 /// 写真枠を 2 つ（是正前・是正後）横に並べ、それぞれの下に項目名＋項目値の行を置いたテンプレート。
-/// `rows` は写真の下に確保する行数（項目の数より多ければ、余りは空けておく）
+/// `rows` は写真の下に確保する行数（項目の数より多ければ、余りは空けておく）。
+/// 写真と行がカードに収まらないときは、理由を返して作らない
 pub fn corrective_template(
     header: Header,
     before: &[String],
     after: &[String],
     rows: usize,
-) -> Template {
-    let (w, h) = a4_division(&header);
+) -> Result<Template, String> {
     let rows = rows.max(before.len()).max(after.len());
-    let col_w = (w - 2.0 * MARGIN - COLUMN_GAP) / 2.0;
+    let card = layout_label(header.cols, header.rows, header.is_portrait());
+    match max_rows(&header) {
+        None => {
+            return Err(format!(
+                "{card}のカードは幅が狭く、是正前・是正後の写真を並べられません。横の分割数を減らしてください。"
+            ));
+        }
+        Some(max) if rows > max => {
+            return Err(format!(
+                "{card}のカードに確保できるのは {max} 行までです（いまは {rows} 行）。項目か行数を減らすか、縦の分割数を減らしてください。"
+            ));
+        }
+        Some(_) => {}
+    }
+    let (w, h) = a4_division(&header);
+    let col_w = column_width(w);
     let room = h - 2.0 * MARGIN - BOTTOM - rows as f64 * ROW_HEIGHT;
-    let photo_h = (col_w * PHOTO_ASPECT).min(room).max(MIN_PHOTO_HEIGHT);
+    let photo_h = (col_w * PHOTO_ASPECT).min(room);
     let photo_w = photo_h / PHOTO_ASPECT;
     let mut objects = Vec::new();
     for (side, fields) in [before, after].into_iter().enumerate() {
@@ -129,11 +161,11 @@ pub fn corrective_template(
             }
         }
     }
-    Template {
+    Ok(Template {
         header,
         objects,
         ..Default::default()
-    }
+    })
 }
 
 fn label_width(fields: &[String]) -> f64 {
@@ -175,7 +207,8 @@ mod tests {
         ];
         for (bytes, fs, rows) in cases {
             let real = Template::parse(bytes).unwrap();
-            let ours = corrective_template(real.header.clone(), &fields(fs), &fields(fs), rows);
+            let ours =
+                corrective_template(real.header.clone(), &fields(fs), &fields(fs), rows).unwrap();
             let ours = Template::parse(&ours.to_bytes()).unwrap();
             assert_eq!(ours.header, real.header, "{fs:?} {rows}");
             assert_eq!(ours.objects.len(), real.objects.len());
@@ -202,7 +235,8 @@ mod tests {
             &fields(&["写真タイトル"]),
             &fields(&["撮影箇所", "撮影年月日"]),
             0,
-        );
+        )
+        .unwrap();
         let summary: Vec<_> = t
             .objects
             .iter()
@@ -243,30 +277,92 @@ mod tests {
         assert!((size(pictures[0]).1 - room.min((w - 0.4) / 2.0 * PHOTO_ASPECT)).abs() < 1e-9);
     }
 
+    /// 選べるすべての分割数・向きで、確保できる最大の行数なら写真と行がカードの中に収まり、
+    /// 1 行でも多ければ作らない。幅の足りないカードは作らない
     #[test]
-    fn small_cards_keep_a_photo_and_a_value_column() {
-        // 3×5 の小さなカードに、長い項目名を 6 行。本体で確かめていない大きさなので、このアプリの下限・上限で守る
-        let header = Header {
-            cols: 3,
-            rows: 5,
-            ..Header::default()
-        };
-        let fs = fields(&["写真ファイル日本語名"; 6]);
-        let t = corrective_template(header.clone(), &fs, &fs, 6);
-        let (w, _) = a4_division(&header);
-        let col_w = (w - 2.0 * MARGIN - COLUMN_GAP) / 2.0;
-        for o in &t.objects {
-            let width = o.rect[2] - o.rect[0];
-            match &o.body {
-                Body::Picture(_) => {
-                    assert!((o.rect[3] - o.rect[1] - MIN_PHOTO_HEIGHT).abs() < 1e-9)
+    fn every_layout_fits_up_to_max_rows_and_refuses_beyond() {
+        let fs = fields(&["写真ファイル日本語名"]);
+        let mut checked = 0;
+        for cols in 1..=crate::layout_picker::CUSTOM_MAX {
+            for rows in 1..=crate::layout_picker::CUSTOM_MAX {
+                for orientation in [0, 1] {
+                    let header = Header {
+                        cols,
+                        rows,
+                        orientation,
+                        ..Header::default()
+                    };
+                    let Some(max) = max_rows(&header) else {
+                        assert!(corrective_template(header, &fs, &fs, 0).is_err());
+                        continue;
+                    };
+                    let (w, h) = a4_division(&header);
+                    if max == 0 {
+                        assert!(corrective_template(header, &fs, &fs, 1).is_err());
+                        continue;
+                    }
+                    let t = corrective_template(header.clone(), &fs, &fs, max).unwrap();
+                    let col_w = column_width(w);
+                    for o in &t.objects {
+                        let [l, top, r, b] = o.rect;
+                        assert!(
+                            l >= 0.0 && top >= 0.0 && r <= w + 1e-9 && b <= h + 1e-9,
+                            "{cols}x{rows} {orientation}: {:?}",
+                            o.rect
+                        );
+                        if let Body::Picture(_) = o.body {
+                            assert!(b - top >= MIN_PHOTO_HEIGHT - 1e-9);
+                            assert!(r - l <= col_w + 1e-9);
+                        }
+                    }
+                    let err = corrective_template(header, &fs, &fs, max + 1).unwrap_err();
+                    assert!(err.contains(&format!("{max} 行まで")), "{err}");
+                    checked += 1;
                 }
-                Body::Caption(c) if c.is_value == 0 => {
-                    assert!((width - col_w * LABEL_MAX_RATIO).abs() < 1e-9)
-                }
-                _ => assert!(width > 0.0),
             }
         }
+        assert!(checked > 100, "{checked}");
+    }
+
+    /// レビューで見つかった組み合わせ: 横 4×縦 5 の横向きに「標準 6 行」は収まらない
+    #[test]
+    fn landscape_4x5_refuses_six_rows() {
+        let header = Header {
+            cols: 4,
+            rows: 5,
+            orientation: 0,
+            ..Header::default()
+        };
+        let max = max_rows(&header).unwrap();
+        assert!(max < 6, "{max}");
+        let fs = fields(&[
+            "工種",
+            "種別",
+            "細別",
+            "写真タイトル",
+            "撮影箇所",
+            "撮影年月日",
+        ]);
+        let err = corrective_template(header, &fs, &fs, 6).unwrap_err();
+        assert!(err.contains("横4×縦5（横向き）"), "{err}");
+    }
+
+    #[test]
+    fn long_labels_keep_a_value_column() {
+        let fs = fields(&["写真ファイル日本語名"; 1]);
+        let header = Header {
+            cols: 3,
+            rows: 4,
+            ..Header::default()
+        };
+        let t = corrective_template(header.clone(), &fs, &fs, 1).unwrap();
+        let col_w = column_width(a4_division(&header).0);
+        let label = t
+            .objects
+            .iter()
+            .find(|o| matches!(&o.body, Body::Caption(c) if c.is_value == 0))
+            .unwrap();
+        assert!((label.rect[2] - label.rect[0] - col_w * LABEL_MAX_RATIO).abs() < 1e-9);
     }
 
     #[test]
@@ -288,7 +384,7 @@ mod tests {
             "同じ設定なら是正前の項目"
         );
         assert_eq!(s.reserved_rows(), 2);
-        let t = s.template(Header::default());
+        let t = s.template(Header::default()).unwrap();
         assert_eq!(t.objects.len(), 2 + 2 * 2 * 2);
     }
 }
