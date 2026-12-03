@@ -558,7 +558,9 @@ fn cm_value_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
         },
         |d, (face, fmt)| {
             let c = cm_value_mut(d, i);
-            c.face = tpl::string_to_fixed(&face);
+            if face != tpl::fixed_to_string(&c.face) {
+                c.face = tpl::string_to_fixed(&face);
+            }
             c.fmt = fmt;
         },
         |(face, fmt)| {
@@ -636,8 +638,14 @@ fn cm_value_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
         },
         |d, (show_diff, align_center)| {
             let c = cm_value_mut(d, i);
-            c.set_show_diff(show_diff);
-            c.set_align_center(align_center);
+            let prev_show_diff = c.show_diff();
+            let prev_align_center = c.align_center();
+            if show_diff != prev_show_diff {
+                c.set_show_diff(show_diff);
+            }
+            if align_center != prev_align_center {
+                c.set_align_center(align_center);
+            }
             d.template.objects[i].tag_version = d.template.objects[i].tag_version.max(2);
         },
         |(show_diff, align_center)| {
@@ -2375,5 +2383,61 @@ mod tests {
         // 文字項目で「施工管理値」を選んでいると案内が出る
         let h_cap = harness(vec![caption("施工管理値", "施工管理値", false, 0.2)], &[0]);
         h_cap.get_by_label_contains("ツールバーの「施工管理値」部品を使ってください");
+    }
+
+    #[test]
+    fn cm_value_partial_edits_preserve_unmodified_face_bytes_and_ext_values() {
+        // 1) face の NUL 以降に非ゼロバイトが残る TPL で文字サイズだけ変えても face 32B が一致する
+        let mut obj = cm_value_with(1, 0.2);
+        let expected_face = {
+            let Body::CmValue(c) = &mut obj.body else {
+                unreachable!()
+            };
+            c.face[28] = 0xab;
+            c.face[29] = 0xcd;
+            c.face
+        };
+        let mut h = harness(vec![obj], &[0]);
+        h.get_by_label("文字サイズを大きくする").click();
+        h.run();
+        let bytes = h.state().doc.template.to_bytes();
+        let parsed = tpl::Template::parse(&bytes).expect("roundtrip face");
+        let Body::CmValue(c_after) = &parsed.objects[0].body else {
+            unreachable!()
+        };
+        assert_eq!(c_after.face, expected_face);
+
+        // 2) OBJ2 ext = (0, 2, [row]) で「差を表示する」だけ変えても揃え生値 2 と row が保持される
+        let row = [0x5au8; 68];
+        let mut obj_diff = cm_value_with(1, 0.2);
+        obj_diff.tag_version = 2;
+        if let Body::CmValue(c) = &mut obj_diff.body {
+            c.ext = Some((0, 2, vec![row]));
+        }
+        let mut h_diff = harness(vec![obj_diff], &[0]);
+        h_diff.get_by_label("差を表示する").click();
+        h_diff.run();
+        let parsed_diff =
+            tpl::Template::parse(&h_diff.state().doc.template.to_bytes()).expect("roundtrip diff");
+        let Body::CmValue(c_diff) = &parsed_diff.objects[0].body else {
+            unreachable!()
+        };
+        assert_eq!(c_diff.ext, Some((1, 2, vec![row])));
+
+        // 3) OBJ2 ext = (2, 0, [row]) で「中央」だけ選んでも差表示生値 2 と row が保持される
+        let mut obj_align = cm_value_with(1, 0.2);
+        obj_align.tag_version = 2;
+        if let Body::CmValue(c) = &mut obj_align.body {
+            c.ext = Some((2, 0, vec![row]));
+        }
+        let mut h_align = harness(vec![obj_align], &[0]);
+        h_align.get_by_label("中央").click();
+        h_align.run();
+        let parsed_align = tpl::Template::parse(&h_align.state().doc.template.to_bytes())
+            .expect("roundtrip align");
+        let Body::CmValue(c_align) = &parsed_align.objects[0].body else {
+            unreachable!()
+        };
+        assert_eq!(c_align.ext, Some((2, 1, vec![row])));
     }
 }
