@@ -104,7 +104,16 @@ pub fn show(
             ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
         } else {
             match interaction::locate(doc, xf.inch(p), &env) {
-                Target::Handle(_, h) => ui.ctx().set_cursor_icon(h.cursor()),
+                Target::Handle(_, h) | Target::MultiHandle(h) => {
+                    ui.ctx().set_cursor_icon(h.cursor())
+                }
+                Target::ColumnDivider(hit) => {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    clip.line_segment(
+                        [xf.pt(hit.x, hit.min_y), xf.pt(hit.x, hit.max_y)],
+                        Stroke::new(2.5, ACCENT),
+                    );
+                }
                 Target::Object(i) => {
                     ui.ctx().set_cursor_icon(if doc.editable(i) {
                         egui::CursorIcon::Move
@@ -189,6 +198,20 @@ pub fn show(
                     ACCENT,
                 );
             }
+            Some(Drag::ColumnDivider {
+                pairs,
+                min_y,
+                max_y,
+                ..
+            }) => {
+                if let Some(&(l, _)) = pairs.first() {
+                    let x = doc.template.objects[l].normalized()[2];
+                    clip.line_segment(
+                        [xf.pt(x, *min_y), xf.pt(x, *max_y)],
+                        Stroke::new(2.5, ACCENT),
+                    );
+                }
+            }
             _ => {}
         }
     }
@@ -227,8 +250,19 @@ pub fn show(
         };
         clip.rect_stroke(r.expand(1.0), 1.0, Stroke::new(1.5, c), StrokeKind::Outside);
     }
-    if let Some(i) = single_sel {
-        let r = xf.rect(doc.template.objects[i].normalized());
+    let handle_bounds = single_sel
+        .map(|i| (doc.template.objects[i].normalized(), false))
+        .or_else(|| interaction::multi_selected_bounds(doc).map(|(_, b)| (b, true)));
+    if let Some((n, is_multi)) = handle_bounds {
+        let r = xf.rect(n);
+        if is_multi {
+            clip.rect_stroke(
+                r.expand(2.0),
+                1.0,
+                Stroke::new(1.0, ACCENT.gamma_multiply(0.7)),
+                StrokeKind::Outside,
+            );
+        }
         for h in Handle::ALL {
             let hr = Rect::from_center_size(h.pos(r), Vec2::splat(HANDLE));
             clip.rect(
@@ -240,8 +274,6 @@ pub fn show(
             );
         }
         // 大きさの吹き出し
-        let o = &doc.template.objects[i];
-        let n = o.normalized();
         let label = format!(
             "{:.1} × {:.1} mm",
             (n[2] - n[0]) * MM_PER_INCH,

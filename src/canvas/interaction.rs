@@ -48,10 +48,23 @@ pub(super) struct Env<'a> {
     pub(super) table: &'a TableSpec,
 }
 
+/// 表組の列境界（項目名と項目値の境）のヒット情報
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ColumnDividerHit {
+    pub(super) x: f64,
+    pub(super) min_y: f64,
+    pub(super) max_y: f64,
+    pub(super) min_x: f64,
+    pub(super) max_x: f64,
+    pub(super) pairs: Vec<(usize, usize)>,
+}
+
 /// 押した場所にあるもの
 #[derive(Debug, PartialEq)]
 pub(super) enum Target {
     Handle(usize, Handle),
+    MultiHandle(Handle),
+    ColumnDivider(ColumnDividerHit),
     Object(usize),
     Empty,
 }
@@ -81,6 +94,16 @@ fn single_selected(doc: &Document) -> Option<usize> {
     }
 }
 
+/// 2 つ以上の編集可能部品を選んでいるときの、部品番号と外接ボックス
+pub(super) fn multi_selected_bounds(doc: &Document) -> Option<(Vec<usize>, [f64; 4])> {
+    let sel = doc.selected_editable();
+    if sel.len() < 2 {
+        return None;
+    }
+    let bounds = bounds_of(sel.iter().map(|&i| doc.template.objects[i].normalized()));
+    Some((sel, bounds))
+}
+
 /// 点にある物（重なっていれば前面）
 pub(super) fn hit_object(doc: &Document, p: Pt, tol: f64) -> Option<usize> {
     doc.template
@@ -95,23 +118,148 @@ pub(super) fn hit_object(doc: &Document, p: Pt, tol: f64) -> Option<usize> {
         })
 }
 
-/// 1 つだけ選んでいるときの、その大きさ変更ハンドル
-fn handle_under(doc: &Document, p: Pt, tol: f64) -> Option<(usize, Handle)> {
-    let i = single_selected(doc)?;
-    let r = doc.template.objects[i].normalized();
-    Handle::ALL
-        .into_iter()
-        .find(|h| {
-            let (hx, hy) = h.at(r);
-            (p.0 - hx).abs() <= tol && (p.1 - hy).abs() <= tol
-        })
-        .map(|h| (i, h))
+/// 1 つ、または複数選んでいるときの大きさ変更ハンドル
+fn handle_under(doc: &Document, p: Pt, tol: f64) -> Option<Target> {
+    if let Some(i) = single_selected(doc) {
+        let r = doc.template.objects[i].normalized();
+        return Handle::ALL
+            .into_iter()
+            .find(|h| {
+                let (hx, hy) = h.at(r);
+                (p.0 - hx).abs() <= tol && (p.1 - hy).abs() <= tol
+            })
+            .map(|h| Target::Handle(i, h));
+    }
+    if let Some((_, r)) = multi_selected_bounds(doc) {
+        return Handle::ALL
+            .into_iter()
+            .find(|h| {
+                let (hx, hy) = h.at(r);
+                (p.0 - hx).abs() <= tol && (p.1 - hy).abs() <= tol
+            })
+            .map(Target::MultiHandle);
+    }
+    None
 }
 
-/// 押した場所にあるものを調べる（ハンドルが物より優先）
+/// 表組（左右に接する文字項目ペア）の列境界にポインタがあるか調べる
+fn column_divider_under(doc: &Document, p: Pt, tol: f64) -> Option<ColumnDividerHit> {
+    let sel = doc.selected_editable();
+    let multi_mode = sel.len() >= 2;
+    let pool: Vec<(usize, [f64; 4])> = if multi_mode {
+        sel.into_iter()
+            .filter(|&i| matches!(doc.template.objects[i].body, Body::Caption(_)))
+            .map(|i| (i, doc.template.objects[i].normalized()))
+            .collect()
+    } else {
+        doc.template
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| matches!(o.body, Body::Caption(_)))
+            .map(|(i, o)| (i, o.normalized()))
+            .collect()
+    };
+    if pool.len() < 2 {
+        return None;
+    }
+
+    // 同じ行で左右に接するペア（隙間 1 mm 以下）を列挙
+    let gap_tol = 1.0 / MM_PER_INCH;
+    let mut all_pairs: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
+    for &(li, lr) in &pool {
+        let lc = (lr[1] + lr[3]) / 2.0;
+        let mut best: Option<(usize, f64, f64, f64, f64)> = None;
+        for &(ri, rr) in &pool {
+            if ri == li {
+                continue;
+            }
+            let rc = (rr[1] + rr[3]) / 2.0;
+            if rc < lr[1] || rc > lr[3] || lc < rr[1] || lc > rr[3] {
+                continue;
+            }
+            let gap = (rr[0] - lr[2]).abs();
+            if rr[0] >= lr[0] && gap <= gap_tol {
+                let x = (lr[2] + rr[0]) / 2.0;
+                let y0 = lr[1].min(rr[1]);
+                let y1 = lr[3].max(rr[3]);
+                if best.is_none_or(|b| gap < b.4) {
+                    best = Some((ri, x, y0, y1, gap));
+                }
+            }
+        }
+        if let Some((ri, x, y0, y1, _)) = best {
+            all_pairs.push((li, ri, x, y0, y1));
+        }
+    }
+
+    // ポインタが載っている境界ペアを見つける
+    let seed = *all_pairs
+        .iter()
+        .filter(|&&(_, _, x, y0, y1)| (p.0 - x).abs() <= tol && p.1 >= y0 && p.1 <= y1)
+        .min_by(|a, b| (p.0 - a.2).abs().total_cmp(&(p.0 - b.2).abs()))?;
+
+    let x_tol = 0.5 / MM_PER_INCH;
+    let seed_x = seed.2;
+    let mut aligned: Vec<(usize, usize, f64, f64, f64)> = all_pairs
+        .into_iter()
+        .filter(|&(_, _, x, _, _)| (x - seed_x).abs() <= x_tol)
+        .collect();
+    aligned.sort_by(|a, b| a.3.total_cmp(&b.3));
+
+    // 非複数選択時は、ポインタのある行から上下に接する連続行（行間 2 mm 以下）だけを対象にする
+    let group: Vec<(usize, usize, f64, f64, f64)> = if multi_mode {
+        aligned
+    } else {
+        let seed_idx = aligned
+            .iter()
+            .position(|&(l, r, _, _, _)| l == seed.0 && r == seed.1)?;
+        let row_gap = 2.0 / MM_PER_INCH;
+        let mut start = seed_idx;
+        while start > 0 && aligned[start].3 - aligned[start - 1].4 <= row_gap {
+            start -= 1;
+        }
+        let mut end = seed_idx;
+        while end + 1 < aligned.len() && aligned[end + 1].3 - aligned[end].4 <= row_gap {
+            end += 1;
+        }
+        aligned[start..=end].to_vec()
+    };
+
+    let min_cell = 3.0 / MM_PER_INCH;
+    let mut min_x = f64::NEG_INFINITY;
+    let mut max_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut pairs = Vec::with_capacity(group.len());
+    for (l, r, _, y0, y1) in group {
+        let lr = doc.template.objects[l].normalized();
+        let rr = doc.template.objects[r].normalized();
+        min_x = min_x.max(lr[0] + min_cell);
+        max_x = max_x.min(rr[2] - min_cell);
+        min_y = min_y.min(y0);
+        max_y = max_y.max(y1);
+        pairs.push((l, r));
+    }
+    if min_x >= max_x {
+        return None;
+    }
+    Some(ColumnDividerHit {
+        x: seed_x,
+        min_y,
+        max_y,
+        min_x,
+        max_x,
+        pairs,
+    })
+}
+
+/// 押した場所にあるものを調べる（ハンドル → 列境界 → 物 の順で優先）
 pub(super) fn locate(doc: &Document, p: Pt, env: &Env) -> Target {
-    if let Some((i, h)) = handle_under(doc, p, env.handle_tol) {
-        Target::Handle(i, h)
+    if let Some(t) = handle_under(doc, p, env.handle_tol) {
+        t
+    } else if let Some(hit) = column_divider_under(doc, p, env.handle_tol) {
+        Target::ColumnDivider(hit)
     } else if let Some(i) = hit_object(doc, p, env.hit_tol) {
         Target::Object(i)
     } else {
@@ -146,6 +294,31 @@ pub(super) fn press(doc: &mut Document, tool: Tool, p0: Pt, env: &Env) -> Press 
                 idx,
                 handle,
                 orig: doc.template.objects[idx].normalized(),
+            });
+        }
+        Target::MultiHandle(handle) => {
+            if let Some((ids, orig_bounds)) = multi_selected_bounds(doc) {
+                doc.checkpoint(None);
+                let origin = ids
+                    .into_iter()
+                    .map(|i| (i, doc.template.objects[i].normalized()))
+                    .collect();
+                out.drag = Some(Drag::MultiResize {
+                    handle,
+                    orig_bounds,
+                    origin,
+                });
+            }
+        }
+        Target::ColumnDivider(hit) => {
+            doc.checkpoint(None);
+            out.drag = Some(Drag::ColumnDivider {
+                pairs: hit.pairs,
+                orig_x: hit.x,
+                min_x: hit.min_x,
+                max_x: hit.max_x,
+                min_y: hit.min_y,
+                max_y: hit.max_y,
             });
         }
         Target::Object(i) => {
@@ -290,6 +463,88 @@ pub(super) fn drag(doc: &mut Document, d: &mut Drag, px: (f32, f32), p: Pt, env:
                 (r[3] - r[1]) * MM_PER_INCH
             ));
         }
+        Drag::MultiResize {
+            handle,
+            orig_bounds,
+            origin,
+        } => {
+            let (mut x, mut y) = p;
+            let (ml, mt, mr, mb) = handle.moves();
+            let ids: Vec<usize> = origin.iter().map(|(i, _)| *i).collect();
+            let (cx, cy) = candidates(doc, env.frame, &ids, env.snap.objects_on);
+            let (sx, gx) = best_snap(&[x], &cx, env.snap.tol);
+            let (sy, gy) = best_snap(&[y], &cy, env.snap.tol);
+            if let Some(g) = gx {
+                x += sx;
+                fx.guides_x.push(g);
+            } else if env.snap.grid_on {
+                x = snap(x, env.snap.grid);
+            }
+            if let Some(g) = gy {
+                y += sy;
+                fx.guides_y.push(g);
+            } else if env.snap.grid_on {
+                y = snap(y, env.snap.grid);
+            }
+            let min = 1.0 / MM_PER_INCH;
+            let mut nb = *orig_bounds;
+            if ml {
+                nb[0] = x.min(nb[2] - min);
+            }
+            if mr {
+                nb[2] = x.max(nb[0] + min);
+            }
+            if mt {
+                nb[1] = y.min(nb[3] - min);
+            }
+            if mb {
+                nb[3] = y.max(nb[1] + min);
+            }
+            let ow = orig_bounds[2] - orig_bounds[0];
+            let oh = orig_bounds[3] - orig_bounds[1];
+            let scale_x = if ow > 1e-9 { (nb[2] - nb[0]) / ow } else { 1.0 };
+            let scale_y = if oh > 1e-9 { (nb[3] - nb[1]) / oh } else { 1.0 };
+            for &(k, r) in origin.iter() {
+                let l = nb[0] + (r[0] - orig_bounds[0]) * scale_x;
+                let t = nb[1] + (r[1] - orig_bounds[1]) * scale_y;
+                let rr = nb[0] + (r[2] - orig_bounds[0]) * scale_x;
+                let b = nb[1] + (r[3] - orig_bounds[1]) * scale_y;
+                doc.template.objects[k].rect = [l, t, rr, b];
+            }
+            fx.status = Some(format!(
+                "幅 {:.1} mm × 高さ {:.1} mm",
+                (nb[2] - nb[0]) * MM_PER_INCH,
+                (nb[3] - nb[1]) * MM_PER_INCH
+            ));
+        }
+        Drag::ColumnDivider {
+            pairs,
+            orig_x,
+            min_x,
+            max_x,
+            ..
+        } => {
+            let mut x = p.0;
+            let ids: Vec<usize> = pairs.iter().flat_map(|&(l, r)| [l, r]).collect();
+            let (cx, _) = candidates(doc, env.frame, &ids, env.snap.objects_on);
+            let (sx, gx) = best_snap(&[x], &cx, env.snap.tol);
+            if let Some(g) = gx {
+                x += sx;
+                fx.guides_x.push(g);
+            } else if env.snap.grid_on {
+                x = snap(x, env.snap.grid);
+            }
+            let x = x.clamp(*min_x, *max_x);
+            for &(l, r) in pairs.iter() {
+                let mut lr = doc.template.objects[l].normalized();
+                let mut rr = doc.template.objects[r].normalized();
+                lr[2] = x;
+                rr[0] = x;
+                doc.template.objects[l].rect = lr;
+                doc.template.objects[r].rect = rr;
+            }
+            fx.status = Some(format!("列の区切り {:+.1} mm", (x - *orig_x) * MM_PER_INCH));
+        }
         // 範囲選択と配置の途中は、文書を変えない（枠の表示は呼び出し側）
         Drag::Marquee { .. } | Drag::Place { .. } => {}
     }
@@ -337,7 +592,11 @@ pub(super) fn release(doc: &mut Document, d: Drag, p: Option<Pt>, tool: &mut Too
                 *tool = Tool::Select;
             }
         }
-        Drag::Move { .. } | Drag::Resize { .. } | Drag::Pan { .. } => doc.end_coalesce(),
+        Drag::Move { .. }
+        | Drag::Resize { .. }
+        | Drag::MultiResize { .. }
+        | Drag::ColumnDivider { .. }
+        | Drag::Pan { .. } => doc.end_coalesce(),
     }
 }
 
@@ -543,9 +802,13 @@ mod tests {
             Target::Handle(0, Handle::SE)
         );
         assert_eq!(locate(&doc, (2.08, 1.5), &env), Target::Empty);
-        // 2 つ選ぶとハンドルは出ない
+        // 2 つ選ぶと外接ボックスのハンドルが出る（内側では物のまま）
         doc.selection = [0, 1].into();
         assert_eq!(locate(&doc, (2.0, 1.5), &env), Target::Object(0));
+        assert_eq!(
+            locate(&doc, (4.0, 1.5), &env),
+            Target::MultiHandle(Handle::SE)
+        );
         // 保持のみの物を 1 つ選んでもハンドルは出ない
         let mut doc = doc_of(vec![locked([1.0, 1.0, 2.0, 2.0])]);
         doc.selection = [0].into();
@@ -1122,5 +1385,96 @@ mod tests {
         // 何も無い所では変えない
         secondary_click(&mut doc, (0.2, 3.0), &env);
         assert_eq!(doc.selection, [0, 1].into());
+    }
+
+    #[test]
+    fn multi_resize_scales_selection_proportionally_in_one_undo_step() {
+        let frame = card_frame(&Template::default());
+        let env = env_with(&frame, NO_MODS);
+        let cap =
+            |r: [f64; 4]| Object::new(Body::Caption(CaptionBody::new("x", "工種", false, 12)), r);
+        let objs = vec![
+            cap([1.0, 1.0, 2.0, 1.5]),
+            cap([2.0, 1.0, 4.0, 1.5]),
+            cap([1.0, 1.5, 2.0, 2.0]),
+            cap([2.0, 1.5, 4.0, 2.0]),
+        ];
+        let orig_rects: Vec<[f64; 4]> = objs.iter().map(|o| o.rect).collect();
+        let mut doc = doc_of(objs);
+        doc.selection = [0, 1, 2, 3].into();
+
+        // 外接ボックス [1.0, 1.0, 4.0, 2.0] の SE ハンドル (4.0, 2.0) を (7.0, 2.5) へドラッグ（幅 2 倍・高さ 1.5 倍）
+        let mut d = press(&mut doc, Tool::Select, (4.0, 2.0), &env)
+            .drag
+            .expect("multi resize drag");
+        let fx = drag(&mut doc, &mut d, (0.0, 0.0), (7.0, 2.5), &env);
+        assert!(fx.status.is_some());
+        let mut tool = Tool::Select;
+        release(&mut doc, d, Some((7.0, 2.5)), &mut tool, &env);
+
+        // 左列は幅 1.0 -> 2.0（[1.0, 3.0]）、右列は幅 2.0 -> 4.0（[3.0, 7.0]）、隙間ゼロ
+        assert!((doc.template.objects[0].rect[2] - 3.0).abs() < 1e-9);
+        assert!((doc.template.objects[1].rect[0] - 3.0).abs() < 1e-9);
+        assert!((doc.template.objects[1].rect[2] - 7.0).abs() < 1e-9);
+        assert!((doc.template.objects[2].rect[1] - 1.75).abs() < 1e-9);
+        assert!((doc.template.objects[3].rect[3] - 2.5).abs() < 1e-9);
+
+        // Undo 1 回で 4 部品すべて元に戻る
+        doc.undo();
+        for (i, orig) in orig_rects.iter().enumerate() {
+            assert_eq!(doc.template.objects[i].rect, *orig);
+        }
+    }
+
+    #[test]
+    fn column_divider_drag_moves_contiguous_table_rows_and_clamps() {
+        let frame = card_frame(&Template::default());
+        let env = env_with(&frame, NO_MODS);
+        let cap =
+            |r: [f64; 4]| Object::new(Body::Caption(CaptionBody::new("x", "工種", false, 12)), r);
+        let objs = vec![
+            // 上の表組（2 行連続、境界 x = 2.0）
+            cap([1.0, 1.0, 2.0, 1.5]),
+            cap([2.0, 1.0, 4.0, 1.5]),
+            cap([1.0, 1.5, 2.0, 2.0]),
+            cap([2.0, 1.5, 4.0, 2.0]),
+            // 離れた下の別表組（同じ境界 x = 2.0、行間 > 2 mm）
+            cap([1.0, 3.0, 2.0, 3.5]),
+            cap([2.0, 3.0, 4.0, 3.5]),
+        ];
+        let mut doc = doc_of(objs);
+
+        // 未選択で上の表組の境界 (2.0, 1.25) を 2.5 へドラッグ
+        let mut d = press(&mut doc, Tool::Select, (2.0, 1.25), &env)
+            .drag
+            .expect("column divider drag");
+        let fx = drag(&mut doc, &mut d, (0.0, 0.0), (2.5, 1.25), &env);
+        assert!(
+            fx.status
+                .as_deref()
+                .is_some_and(|s| s.contains("列の区切り"))
+        );
+        // 極端に左へ引いても最小セル幅（3 mm）でクランプ
+        drag(&mut doc, &mut d, (0.0, 0.0), (0.5, 1.25), &env);
+        let min_x = 1.0 + 3.0 / MM_PER_INCH;
+        assert!((doc.template.objects[0].rect[2] - min_x).abs() < 1e-9);
+        assert!((doc.template.objects[1].rect[0] - min_x).abs() < 1e-9);
+        // 2.5 に戻して離す
+        drag(&mut doc, &mut d, (0.0, 0.0), (2.5, 1.25), &env);
+        let mut tool = Tool::Select;
+        release(&mut doc, d, Some((2.5, 1.25)), &mut tool, &env);
+
+        // 上の 2 行だけ 2.5 に動き、離れた下の行は 2.0 のまま
+        assert!((doc.template.objects[0].rect[2] - 2.5).abs() < 1e-9);
+        assert!((doc.template.objects[1].rect[0] - 2.5).abs() < 1e-9);
+        assert!((doc.template.objects[2].rect[2] - 2.5).abs() < 1e-9);
+        assert!((doc.template.objects[3].rect[0] - 2.5).abs() < 1e-9);
+        assert!((doc.template.objects[4].rect[2] - 2.0).abs() < 1e-9);
+        assert!((doc.template.objects[5].rect[0] - 2.0).abs() < 1e-9);
+
+        // Undo 1 回で元に戻る
+        doc.undo();
+        assert!((doc.template.objects[0].rect[2] - 2.0).abs() < 1e-9);
+        assert!((doc.template.objects[2].rect[2] - 2.0).abs() < 1e-9);
     }
 }

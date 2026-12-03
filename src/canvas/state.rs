@@ -14,6 +14,19 @@ pub(super) enum Drag {
         handle: Handle,
         orig: [f64; 4],
     },
+    MultiResize {
+        handle: Handle,
+        orig_bounds: [f64; 4],
+        origin: Vec<(usize, [f64; 4])>,
+    },
+    ColumnDivider {
+        pairs: Vec<(usize, usize)>,
+        orig_x: f64,
+        min_x: f64,
+        max_x: f64,
+        min_y: f64,
+        max_y: f64,
+    },
     Marquee {
         start: (f64, f64),
     },
