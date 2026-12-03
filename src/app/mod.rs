@@ -3,6 +3,7 @@
 use crate::canvas::{
     self, ACCENT, CanvasAction, CanvasState, GRID_MM_RANGE, TableSpec, Tool, View,
 };
+use crate::corrective::CorrectiveSpec;
 use crate::doc::{self, Align, ClickMods, Document, LayerEntry, Library, validate_name};
 use crate::layout::layout_label;
 use crate::layout_picker;
@@ -42,11 +43,22 @@ enum Pending {
     Close,
 }
 
+/// 「新規テンプレート」で、最初にカードへ置くもの
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Start {
+    /// 写真枠と「工種・種別・写真タイトル…」の行
+    Fields,
+    /// 是正前後写真（写真枠 2 つと、それぞれの下の項目の行）
+    Corrective,
+    Blank,
+}
+
 enum Modal {
     NewTemplate {
         name: String,
         layout: (u16, u16, bool),
-        starter: bool,
+        start: Start,
+        corrective: CorrectiveSpec,
         error: Option<String>,
     },
     ConfirmDiscard(Pending),
@@ -258,7 +270,8 @@ impl StudioApp {
                         self.doc.template.header.rows,
                         self.doc.template.header.is_portrait(),
                     ),
-                    starter: true,
+                    start: Start::Fields,
+                    corrective: CorrectiveSpec::default(),
                     error: None,
                 })
             }

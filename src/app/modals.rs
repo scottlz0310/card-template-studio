@@ -13,11 +13,12 @@ impl StudioApp {
             Modal::NewTemplate {
                 mut name,
                 mut layout,
-                mut starter,
+                mut start,
+                mut corrective,
                 mut error,
             } => {
                 egui::Modal::new(egui::Id::unique("new")).show(ctx, |ui| {
-                    ui.set_width(380.0);
+                    ui.set_width(420.0);
                     ui.heading("新規テンプレート");
                     ui.add_space(6.0);
                     let name_label = ui.label("テンプレート名");
@@ -28,32 +29,49 @@ impl StudioApp {
                     layout_picker::show(ui, "new-layout", &mut layout);
                     ui.add_space(6.0);
                     ui.radio_value(
-                        &mut starter,
-                        true,
+                        &mut start,
+                        Start::Fields,
                         "写真枠と「工種・種別・写真タイトル…」の行を置いて始める",
                     );
-                    ui.radio_value(&mut starter, false, "白紙から始める");
+                    ui.radio_value(
+                        &mut start,
+                        Start::Corrective,
+                        "是正前後写真（写真枠 2 つを並べ、それぞれの下に項目の行を置く）",
+                    );
+                    ui.radio_value(&mut start, Start::Blank, "白紙から始める");
+                    let header = Header {
+                        cols: layout.0,
+                        rows: layout.1,
+                        orientation: layout.2 as u32,
+                        ..Header::default()
+                    };
+                    // 是正前後写真は、作る前にカードへ収まるかを確かめ、収まらなければ理由を出して作らせない
+                    let corrective_template = (start == Start::Corrective).then(|| {
+                        corrective_editor(ui, ctx, &mut corrective, &header);
+                        corrective.template(header.clone())
+                    });
+                    if let Some(Err(e)) = &corrective_template {
+                        ui.colored_label(crate::theme::Colors::of_ui(ui).error, e);
+                    }
                     if let Some(e) = &error {
                         ui.colored_label(crate::theme::Colors::of_ui(ui).error, e);
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button("作成").clicked() {
+                        let ready = match &corrective_template {
+                            Some(t) => t.is_ok() && !corrective.before.is_empty(),
+                            None => true,
+                        };
+                        if ui.add_enabled(ready, egui::Button::new("作成")).clicked() {
                             match validate_name(&name) {
                                 Ok(()) => {
-                                    let header = Header {
-                                        cols: layout.0,
-                                        rows: layout.1,
-                                        orientation: layout.2 as u32,
-                                        ..Header::default()
-                                    };
-                                    let template = if starter {
-                                        doc::starter_template(header)
-                                    } else {
-                                        Template {
-                                            header,
+                                    let template = match (start, corrective_template) {
+                                        (Start::Corrective, Some(Ok(t))) => t,
+                                        (Start::Fields, _) => doc::starter_template(header.clone()),
+                                        _ => Template {
+                                            header: header.clone(),
                                             ..Default::default()
-                                        }
+                                        },
                                     };
                                     let mut d = Document::new(template, name.trim(), None);
                                     d.dirty = true;
@@ -74,7 +92,8 @@ impl StudioApp {
                     next = Some(Modal::NewTemplate {
                         name,
                         layout,
-                        starter,
+                        start,
+                        corrective,
                         error,
                     });
                 }
@@ -254,9 +273,88 @@ impl StudioApp {
     }
 }
 
+/// 是正前後写真レイアウトの項目（是正前・是正後）と、写真の下に確保する行数
+fn corrective_editor(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    spec: &mut CorrectiveSpec,
+    header: &Header,
+) {
+    // 一覧が 2 つ並んでも、作成・取消のボタンが画面の外に出ないよう、一覧ごとの高さを抑える
+    let list_height = ((ctx.content_rect().height() - 520.0) / 2.0).clamp(60.0, 240.0);
+    ui.add_space(4.0);
+    ui.group(|ui| {
+        ui.label("是正前の写真の下に並べる項目");
+        field_rows_editor(
+            ui,
+            &mut spec.before,
+            "corrective-before",
+            "是正前 ",
+            list_height,
+        );
+        ui.add_space(4.0);
+        if ui
+            .checkbox(&mut spec.same_after, "是正後も同じ項目にする")
+            .changed()
+            && !spec.same_after
+        {
+            // 分けたときは、是正前の項目から編集を始める
+            spec.after = spec.before.clone();
+        }
+        if !spec.same_after {
+            ui.label("是正後の写真の下に並べる項目");
+            field_rows_editor(
+                ui,
+                &mut spec.after,
+                "corrective-after",
+                "是正後 ",
+                list_height,
+            );
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let min = spec.min_rows().max(1);
+            spec.rows = spec.rows.max(min);
+            let label = ui.label("写真の下に確保する行数");
+            ui.add(egui::DragValue::new(&mut spec.rows).range(min..=TABLE_MAX_ROWS))
+                .labelled_by(label.id);
+            if let Some(max) = crate::corrective::max_rows(header) {
+                ui.label(format!("（このカードでは {max} 行まで）"));
+            }
+        });
+        ui.label(
+            "写真は 4:3 で、行の領域を除いた高さと列の幅に収まる大きさになります（本体と同じ）。",
+        );
+    });
+}
+
 /// 「表組の挿入」「表組の編集」モーダル共通の項目一覧・列幅設定 UI。
 /// `scope` は挿入・編集の両モーダルでウィジェットの識別子が重ならないようにするための区別
 fn table_spec_editor(ui: &mut egui::Ui, ctx: &egui::Context, spec: &mut TableSpec, scope: &str) {
+    // 行が多くても、確定・取消のボタンが画面の外に出ないよう、一覧は高さを抑えてスクロールさせる
+    let rows_height = (ctx.content_rect().height() - 340.0).clamp(80.0, 520.0);
+    field_rows_editor(ui, &mut spec.rows, scope, "", rows_height);
+    ui.horizontal(|ui| {
+        let pct = ui.label("項目名の列の幅");
+        ui.add(
+            egui::DragValue::new(&mut spec.label_pct)
+                .range(10..=60)
+                .clamp_existing_to_range(false)
+                .suffix(" %"),
+        )
+        .labelled_by(pct.id);
+    });
+}
+
+/// 上から並べる項目の一覧（プリセット・項目の選択・並替え・削除・追加）。一覧は `max_height` を超えるとスクロールする。
+/// `who` は、1 つの画面に一覧が 2 つ並ぶとき（是正前・是正後）に行やボタンの名前の頭に付けて区別する（無ければ空）
+fn field_rows_editor(
+    ui: &mut egui::Ui,
+    rows: &mut Vec<doc::TableRow>,
+    scope: &str,
+    who: &str,
+    max_height: f32,
+) {
     let preset_label = ui.label("プリセット（実物のテンプレートによくある並び）");
     egui::ComboBox::from_id_salt((scope, "table-preset"))
         .width(ui.available_width() - 24.0)
@@ -264,24 +362,23 @@ fn table_spec_editor(ui: &mut egui::Ui, ctx: &egui::Context, spec: &mut TableSpe
         .show_ui(ui, |ui| {
             for (name, fields) in doc::TABLE_PRESETS {
                 if ui.selectable_label(false, *name).clicked() {
-                    spec.rows = doc::rows_for_fields(fields, &spec.rows);
+                    *rows = doc::rows_for_fields(fields, rows);
                 }
             }
         })
         .response
         .labelled_by(preset_label.id);
     ui.add_space(6.0);
-    let n = spec.rows.len();
+    let n = rows.len();
     let mut op: Option<(usize, i32)> = None;
-    // 行が多くても、確定・取消のボタンが画面の外に出ないよう、一覧は高さを抑えてスクロールさせる
-    let rows_height = (ctx.content_rect().height() - 340.0).clamp(80.0, 520.0);
     egui::ScrollArea::vertical()
-        .max_height(rows_height)
+        .id_salt((scope, "table-rows"))
+        .max_height(max_height)
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            for (i, table_row) in spec.rows.iter_mut().enumerate() {
+            for (i, table_row) in rows.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
-                    let row = ui.label(format!("{} 行目", i + 1));
+                    let row = ui.label(format!("{who}{} 行目", i + 1));
                     egui::ComboBox::from_id_salt((scope, "table-field", i))
                         .width(200.0)
                         .selected_text(table_row.field.clone())
@@ -302,17 +399,17 @@ fn table_spec_editor(ui: &mut egui::Ui, ctx: &egui::Context, spec: &mut TableSpe
                     };
                     if named(
                         ui.add_enabled(i > 0, egui::Button::new("↑")),
-                        format!("{} 行目を上へ", i + 1),
+                        format!("{who}{} 行目を上へ", i + 1),
                     ) {
                         op = Some((i, -1));
                     }
                     if named(
                         ui.add_enabled(i + 1 < n, egui::Button::new("↓")),
-                        format!("{} 行目を下へ", i + 1),
+                        format!("{who}{} 行目を下へ", i + 1),
                     ) {
                         op = Some((i, 1));
                     }
-                    if named(ui.button("✕"), format!("{} 行目を削除", i + 1)) {
+                    if named(ui.button("✕"), format!("{who}{} 行目を削除", i + 1)) {
                         op = Some((i, 0));
                     }
                 });
@@ -320,33 +417,22 @@ fn table_spec_editor(ui: &mut egui::Ui, ctx: &egui::Context, spec: &mut TableSpe
         });
     match op {
         Some((i, 0)) => {
-            spec.rows.remove(i);
+            rows.remove(i);
         }
-        Some((i, d)) => spec.rows.swap(i, (i as i32 + d) as usize),
+        Some((i, d)) => rows.swap(i, (i as i32 + d) as usize),
         None => {}
     }
-    ui.horizontal(|ui| {
-        if ui
-            .add_enabled(
-                spec.rows.len() < TABLE_MAX_ROWS,
-                egui::Button::new("行を追加"),
-            )
-            .clicked()
-        {
-            let next = spec
-                .rows
-                .last()
-                .map(|l| doc::next_row_field(&l.field))
-                .unwrap_or(doc::KNOWN_FIELDS[0]);
-            spec.rows.push(doc::TableRow::new(next));
-        }
-        let pct = ui.label("項目名の列の幅");
-        ui.add(
-            egui::DragValue::new(&mut spec.label_pct)
-                .range(10..=60)
-                .clamp_existing_to_range(false)
-                .suffix(" %"),
+    if ui
+        .add_enabled(
+            rows.len() < TABLE_MAX_ROWS,
+            egui::Button::new(format!("{who}行を追加")),
         )
-        .labelled_by(pct.id);
-    });
+        .clicked()
+    {
+        let next = rows
+            .last()
+            .map(|l| doc::next_row_field(&l.field))
+            .unwrap_or(doc::KNOWN_FIELDS[0]);
+        rows.push(doc::TableRow::new(next));
+    }
 }
