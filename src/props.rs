@@ -593,6 +593,7 @@ fn font_props(ui: &mut egui::Ui, doc: &mut Document, idx: &[usize]) {
         (tpl::fixed_to_string(&c.face), c.fmt)
     };
     let (mut face, mut fmt) = before.clone();
+    let mut explicit_size_set = false;
     {
         let mut f = Fmt(&mut fmt);
         ui.horizontal(|ui| {
@@ -656,6 +657,7 @@ fn font_props(ui: &mut egui::Ui, doc: &mut Document, idx: &[usize]) {
                         {
                             size = pt;
                             size_changed = true;
+                            explicit_size_set = true;
                         }
                     }
                 })
@@ -755,11 +757,17 @@ fn font_props(ui: &mut egui::Ui, doc: &mut Document, idx: &[usize]) {
         });
         effect_props(ui, &mut f);
     }
-    if (face.clone(), fmt) != before {
+    let target_size = tpl::read_fmt_u16(&fmt, fmt_off::SIZE);
+    let size_differs_in_selection = explicit_size_set
+        && captions
+            .iter()
+            .any(|&i| tpl::read_fmt_u16(&caption_ref(doc, i).fmt, fmt_off::SIZE) != target_size);
+    if (face.clone(), fmt) != before || size_differs_in_selection {
         // 文字の大きさが変わるときは、セルの高さを追従させる。カードの下端に収まらないときは、変更ごと取り消す
         let size = fmt_off::SIZE..fmt_off::SIZE + 2;
-        let plan = if fmt[size.clone()] != before.1[size] {
-            match doc.plan_font_size(&captions, tpl::read_fmt_u16(&fmt, fmt_off::SIZE)) {
+        let size_changed = fmt[size.clone()] != before.1[size] || size_differs_in_selection;
+        let plan = if size_changed {
+            match doc.plan_font_size(&captions, target_size) {
                 Ok(plan) => Some(plan),
                 Err(why) => {
                     doc.notice = Some(why);
@@ -771,11 +779,14 @@ fn font_props(ui: &mut egui::Ui, doc: &mut Document, idx: &[usize]) {
         };
         doc.checkpoint(Some(&key));
         // 変わった項目だけを全員に当てる（ほかの値・未解明のバイトはそれぞれのまま）
-        let changed: Vec<(usize, usize)> = EDITABLE_FIELDS
+        let mut changed: Vec<(usize, usize)> = EDITABLE_FIELDS
             .iter()
             .copied()
             .filter(|&(off, len)| fmt[off..off + len] != before.1[off..off + len])
             .collect();
+        if size_differs_in_selection && !changed.contains(&(fmt_off::SIZE, 2)) {
+            changed.push((fmt_off::SIZE, 2));
+        }
         let face_changed = face != before.0;
         for &i in &captions {
             let c = caption_mut(doc, i);
@@ -1875,6 +1886,49 @@ mod tests {
             tpl::read_fmt_u16(&caption_ref(&h.state().doc, 0).fmt, fmt_off::SIZE),
             8
         );
+    }
+
+    #[test]
+    fn font_size_preset_applies_to_multi_selection_even_when_matching_first() {
+        let mut first = caption("工種", "工種", false, 0.2);
+        first.rect = [0.2, 0.2, 1.2, 0.2 + (12.0 * 1.1 + 3.0) / 72.0];
+        let mut second = caption("種別", "種別", false, 0.2);
+        if let Body::Caption(c) = &mut second.body {
+            Fmt(&mut c.fmt).set_u16(fmt_off::SIZE, 18);
+        }
+        let second_initial_h = (18.0 * 1.1 + 3.0) / 72.0;
+        second.rect = [0.2, 0.8, 1.2, 0.8 + second_initial_h];
+
+        let mut h = harness(vec![first, second], &[0, 1]);
+        h.get_by_label("定番の文字サイズ").click();
+        h.run();
+        h.get_by_label("12 pt").click();
+        h.run();
+
+        assert_eq!(
+            tpl::read_fmt_u16(&caption_ref(&h.state().doc, 0).fmt, fmt_off::SIZE),
+            12
+        );
+        assert_eq!(
+            tpl::read_fmt_u16(&caption_ref(&h.state().doc, 1).fmt, fmt_off::SIZE),
+            12
+        );
+        let second_after_h =
+            h.state().doc.template.objects[1].rect[3] - h.state().doc.template.objects[1].rect[1];
+        assert!(second_after_h < second_initial_h);
+
+        h.state_mut().doc.undo();
+        assert_eq!(
+            tpl::read_fmt_u16(&caption_ref(&h.state().doc, 0).fmt, fmt_off::SIZE),
+            12
+        );
+        assert_eq!(
+            tpl::read_fmt_u16(&caption_ref(&h.state().doc, 1).fmt, fmt_off::SIZE),
+            18
+        );
+        let second_restored_h =
+            h.state().doc.template.objects[1].rect[3] - h.state().doc.template.objects[1].rect[1];
+        assert!((second_restored_h - second_initial_h).abs() < 1e-9);
     }
 
     #[test]
