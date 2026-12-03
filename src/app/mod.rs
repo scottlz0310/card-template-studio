@@ -61,6 +61,10 @@ enum Modal {
     InsertTable {
         spec: TableSpec,
     },
+    EditTable {
+        region: doc::TableRegion,
+        spec: TableSpec,
+    },
     About,
 }
 
@@ -336,6 +340,15 @@ impl eframe::App for StudioApp {
                     }
                     CanvasAction::ContextFront => self.doc.reorder(true),
                     CanvasAction::ContextBack => self.doc.reorder(false),
+                    CanvasAction::EditTable(region) => {
+                        if self.modal.is_none() {
+                            let spec = TableSpec {
+                                fields: region.fields.clone(),
+                                label_pct: region.label_pct,
+                            };
+                            self.modal = Some(Modal::EditTable { region, spec });
+                        }
+                    }
                     CanvasAction::None => {}
                 }
             });

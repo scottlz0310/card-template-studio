@@ -7,6 +7,19 @@ use crate::tpl::{
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+/// 連続する 2 行以上の「項目名＋項目値」ペアで構成される表組の情報
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableRegion {
+    /// 上から順に並んだ `(項目名idx, 項目値idx)`
+    pub rows: Vec<(usize, usize)>,
+    /// 表組全体の外接矩形 `[x0, y0, x1, y1]`（インチ）
+    pub rect: [f64; 4],
+    /// 各行の項目名
+    pub fields: Vec<String>,
+    /// 項目名列の幅の割合（10..=60 %）
+    pub label_pct: u32,
+}
+
 /// 位置の比べ方の許容（インチ。0.025 mm）。端がぴったり接するだけなら、重なりとは見ない
 const ROW_BELOW_EPS: f64 = 0.001;
 
@@ -514,6 +527,207 @@ impl Document {
             );
         }
         self.selection = (start..self.template.objects.len()).collect();
+    }
+
+    /// `target_idx` が 2 行以上連続する表組（項目名＋項目値ペアの連続行）の一部であれば、その範囲と構成を返す。
+    pub fn table_region_at(&self, target_idx: usize) -> Option<TableRegion> {
+        let gap_tol = 1.0 / tpl::MM_PER_INCH;
+        let x_tol = 1.0 / tpl::MM_PER_INCH;
+        let edge_tol = 2.0 / tpl::MM_PER_INCH;
+        let row_gap = 2.0 / tpl::MM_PER_INCH;
+
+        let captions: Vec<(usize, [f64; 4], bool, &[u8])> = self
+            .template
+            .objects
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| match &o.body {
+                Body::Caption(c) => {
+                    Some((i, o.normalized(), c.is_value_cell(), c.field.0.as_slice()))
+                }
+                _ => None,
+            })
+            .collect();
+
+        let mut pairs: Vec<(usize, usize, [f64; 4], f64, String)> = Vec::new();
+        for &(li, lr, l_is_val, l_field) in &captions {
+            if l_is_val || l_field.is_empty() {
+                continue;
+            }
+            let lc = (lr[1] + lr[3]) / 2.0;
+            let mut best: Option<(usize, [f64; 4], f64)> = None;
+            for &(ri, rr, r_is_val, r_field) in &captions {
+                if ri == li || !r_is_val || r_field != l_field {
+                    continue;
+                }
+                let rc = (rr[1] + rr[3]) / 2.0;
+                if rc < lr[1] || rc > lr[3] || lc < rr[1] || lc > rr[3] {
+                    continue;
+                }
+                let gap = (rr[0] - lr[2]).abs();
+                if rr[0] >= lr[0] && gap <= gap_tol && best.is_none_or(|b| gap < b.2) {
+                    best = Some((ri, rr, gap));
+                }
+            }
+            if let Some((ri, rr, _)) = best {
+                let row_rect = [
+                    lr[0].min(rr[0]),
+                    lr[1].min(rr[1]),
+                    lr[2].max(rr[2]),
+                    lr[3].max(rr[3]),
+                ];
+                let divider_x = (lr[2] + rr[0]) / 2.0;
+                let Body::Caption(c) = &self.template.objects[li].body else {
+                    continue;
+                };
+                pairs.push((li, ri, row_rect, divider_x, c.field.to_string_lossy()));
+            }
+        }
+
+        let seed = pairs
+            .iter()
+            .find(|&&(l, r, _, _, _)| l == target_idx || r == target_idx)?
+            .clone();
+
+        let mut aligned: Vec<(usize, usize, [f64; 4], f64, String)> = pairs
+            .into_iter()
+            .filter(|(_, _, rr, div_x, _)| {
+                (*div_x - seed.3).abs() <= x_tol
+                    && (rr[0] - seed.2[0]).abs() <= edge_tol
+                    && (rr[2] - seed.2[2]).abs() <= edge_tol
+            })
+            .collect();
+        aligned.sort_by(|a, b| a.2[1].total_cmp(&b.2[1]));
+
+        let seed_pos = aligned
+            .iter()
+            .position(|(l, r, _, _, _)| *l == seed.0 && *r == seed.1)?;
+        let mut start = seed_pos;
+        while start > 0 && aligned[start].2[1] - aligned[start - 1].2[3] <= row_gap {
+            start -= 1;
+        }
+        let mut end = seed_pos;
+        while end + 1 < aligned.len() && aligned[end + 1].2[1] - aligned[end].2[3] <= row_gap {
+            end += 1;
+        }
+        let group = &aligned[start..=end];
+        if group.len() < 2 {
+            return None;
+        }
+
+        let mut x0 = f64::INFINITY;
+        let mut y0 = f64::INFINITY;
+        let mut x1 = f64::NEG_INFINITY;
+        let mut y1 = f64::NEG_INFINITY;
+        let mut rows = Vec::with_capacity(group.len());
+        let mut fields = Vec::with_capacity(group.len());
+        for (l, r, rr, _, field) in group {
+            x0 = x0.min(rr[0]);
+            y0 = y0.min(rr[1]);
+            x1 = x1.max(rr[2]);
+            y1 = y1.max(rr[3]);
+            rows.push((*l, *r));
+            fields.push(field.clone());
+        }
+        let w = (x1 - x0).max(1e-9);
+        let pct = (((seed.3 - x0) / w) * 100.0).round().clamp(10.0, 60.0) as u32;
+        Some(TableRegion {
+            rows,
+            rect: [x0, y0, x1, y1],
+            fields,
+            label_pct: pct,
+        })
+    }
+
+    /// 既存の表組（`region`）を新しい項目一覧・列幅比率で置き換える（Undo 1 回）。
+    /// 既存行と項目名が一致する行は書式や自由見出しを引き継ぎ、新規行は先頭行の書式を引き継ぐ。
+    pub fn replace_table_region(
+        &mut self,
+        region: &TableRegion,
+        fields: &[String],
+        label_ratio: f64,
+    ) -> bool {
+        if fields.is_empty() || region.rows.is_empty() {
+            return false;
+        }
+        let mut old_indices = BTreeSet::new();
+        for &(l, r) in &region.rows {
+            if l >= self.template.objects.len() || r >= self.template.objects.len() {
+                return false;
+            }
+            if !matches!(self.template.objects[l].body, Body::Caption(_))
+                || !matches!(self.template.objects[r].body, Body::Caption(_))
+            {
+                return false;
+            }
+            old_indices.insert(l);
+            old_indices.insert(r);
+        }
+
+        let Some(&(first_l, first_r)) = region.rows.first() else {
+            return false;
+        };
+        let (base_l_obj, base_r_obj) = (
+            self.template.objects[first_l].clone(),
+            self.template.objects[first_r].clone(),
+        );
+        let mut by_field: std::collections::HashMap<String, (Object, Object)> =
+            std::collections::HashMap::new();
+        for &(l, r) in &region.rows {
+            if let Body::Caption(c) = &self.template.objects[l].body {
+                by_field
+                    .entry(c.field.to_string_lossy())
+                    .or_insert_with(|| {
+                        (
+                            self.template.objects[l].clone(),
+                            self.template.objects[r].clone(),
+                        )
+                    });
+            }
+        }
+
+        self.checkpoint(None);
+        let insert_at = *old_indices.first().unwrap_or(&0);
+        for &idx in old_indices.iter().rev() {
+            self.template.objects.remove(idx);
+        }
+
+        let [x0, y0, x1, y1] = region.rect;
+        let w = x1 - x0;
+        let label_w = w * label_ratio.clamp(0.1, 0.6);
+        let row_h = (y1 - y0) / fields.len() as f64;
+        let mut new_objs = Vec::with_capacity(fields.len() * 2);
+        for (k, field) in fields.iter().enumerate() {
+            let ry0 = y0 + k as f64 * row_h;
+            let ry1 = ry0 + row_h;
+            let (mut l_obj, mut r_obj) = if let Some((lo, ro)) = by_field.get(field) {
+                (lo.clone(), ro.clone())
+            } else {
+                let mut lo = base_l_obj.clone();
+                let mut ro = base_r_obj.clone();
+                if let Body::Caption(c) = &mut lo.body {
+                    c.text = SjisString::from_str(field);
+                    c.field = SjisString::from_str(field);
+                    c.is_value = 0;
+                }
+                if let Body::Caption(c) = &mut ro.body {
+                    c.text = SjisString::from_str("");
+                    c.field = SjisString::from_str(field);
+                    c.is_value = 1;
+                }
+                (lo, ro)
+            };
+            l_obj.rect = [x0, ry0, x0 + label_w, ry1];
+            r_obj.rect = [x0 + label_w, ry0, x1, ry1];
+            new_objs.push(l_obj);
+            new_objs.push(r_obj);
+        }
+
+        let count = new_objs.len();
+        let pos = insert_at.min(self.template.objects.len());
+        self.template.objects.splice(pos..pos, new_objs);
+        self.selection = (pos..pos + count).collect();
+        true
     }
 
     fn push_field_row(

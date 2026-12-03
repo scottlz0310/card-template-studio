@@ -1306,3 +1306,48 @@ fn opening_file_during_column_divider_drag_cancels_drag_safely() {
     assert!(!app(&mut h).canvas.is_column_divider_drag());
     assert!(app(&mut h).doc.template.objects.is_empty());
 }
+
+#[test]
+fn edit_table_modal_updates_rows_preserving_custom_label_and_undoes_in_one_step() {
+    let mut h = harness();
+    let region = {
+        let a = app(&mut h);
+        a.doc = Document::new(Template::default(), "edit-tbl", None);
+        a.doc
+            .add_field_table(&["工種".into(), "種別".into()], [1.0, 1.0, 4.0, 2.0], 0.3);
+        // 1 行目の見出しだけ自由記入にして保持を確認する
+        if let crate::tpl::Body::Caption(c) = &mut a.doc.template.objects[0].body {
+            c.text = crate::tpl::SjisString::from_str("工事種別名");
+        }
+        a.doc.table_region_at(0).expect("table region")
+    };
+    let spec = TableSpec {
+        fields: region.fields.clone(),
+        label_pct: region.label_pct,
+    };
+    app(&mut h).modal = Some(Modal::EditTable { region, spec });
+    h.run();
+
+    // 行を追加して「反映」を押す
+    h.get_by_label("行を追加").click();
+    h.run();
+    h.get_by_label("反映").click();
+    h.run();
+
+    assert!(h.state().modal.is_none());
+    assert_eq!(app(&mut h).doc.template.objects.len(), 6);
+    if let crate::tpl::Body::Caption(c) = &app(&mut h).doc.template.objects[0].body {
+        assert_eq!(c.text.to_string_lossy(), "工事種別名");
+    } else {
+        panic!("expected caption");
+    }
+    if let crate::tpl::Body::Caption(c) = &app(&mut h).doc.template.objects[4].body {
+        assert_eq!(c.field.to_string_lossy(), "細別");
+    } else {
+        panic!("expected caption");
+    }
+
+    // Undo 1 回で元の 2 行（4 部品）に戻る
+    app(&mut h).doc.undo();
+    assert_eq!(app(&mut h).doc.template.objects.len(), 4);
+}

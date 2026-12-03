@@ -261,7 +261,7 @@ fn object_props(ui: &mut egui::Ui, doc: &mut Document, i: usize, focus_text: &mu
             add_row_button(ui, doc);
         }
         Body::Picture(_) => picture_props(ui, doc, i),
-        Body::CmValue(_) => cm_value_props(ui, doc, i),
+        Body::CmValue(_) => cm_value_props(ui, doc, i, focus_text),
         Body::Passthrough(_) => {
             section(ui, "保持のみ");
             ui.label("🔒 この図形・部品は、本体で作られたままのバイト列を保持して書き戻します。");
@@ -438,7 +438,7 @@ fn font_size_controls(
     (size_changed, explicit_size_set)
 }
 
-fn cm_value_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
+fn cm_value_props(ui: &mut egui::Ui, doc: &mut Document, i: usize, focus_primary: &mut bool) {
     section(ui, "施工管理値");
     ui.label("施工管理値の表です。表示形式や色・枠線などを設定できます。");
     let raw_layout = cm_value_ref(doc, i).layout;
@@ -469,13 +469,19 @@ fn cm_value_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
         |v| {
             ui.horizontal(|ui| {
                 let lbl = ui.label("表示個数");
-                ui.add(
-                    egui::DragValue::new(v)
-                        .range(1..=5)
-                        .clamp_existing_to_range(false)
-                        .suffix(" 項目"),
-                )
-                .labelled_by(lbl.id);
+                let r = ui
+                    .add(
+                        egui::DragValue::new(v)
+                            .range(1..=5)
+                            .clamp_existing_to_range(false)
+                            .suffix(" 項目"),
+                    )
+                    .labelled_by(lbl.id);
+                if *focus_primary {
+                    r.scroll_to_me(Some(egui::Align::Center));
+                    r.request_focus();
+                    *focus_primary = false;
+                }
             });
         },
     );
