@@ -7,6 +7,72 @@ use crate::tpl::{
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+/// 連続する 2 行以上の「項目名＋項目値」ペアで構成される表組の情報
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableRegion {
+    /// 上から順に並んだ `(項目名idx, 項目値idx)`
+    pub rows: Vec<(usize, usize)>,
+    /// 表組全体の外接矩形 `[x0, y0, x1, y1]`（インチ）
+    pub rect: [f64; 4],
+    /// 各行の項目名
+    pub fields: Vec<String>,
+    /// 項目名列の幅の割合（%）。列境界ドラッグで編集範囲（10..=60）の外にもなり得るので丸めない
+    pub label_pct: u32,
+    /// 検出の起点にした部品。列の境界が行ごとにわずかにずれていると、起点によって `label_pct` が変わるので、
+    /// 反映前に同じ起点から検出し直して、開いた後に文書が変わっていないかを確かめる
+    pub seed: usize,
+}
+
+impl TableRegion {
+    /// 編集の初期値。各行は元の行（`rows` の添字）を持つ
+    pub fn edit_rows(&self) -> Vec<TableRow> {
+        self.fields
+            .iter()
+            .enumerate()
+            .map(|(k, f)| TableRow {
+                field: f.clone(),
+                origin: Some(k),
+            })
+            .collect()
+    }
+}
+
+/// 表組の 1 行の指定。`origin` は編集元の表組での行（`TableRegion::rows` の添字）で、新しい行は `None`
+#[derive(Clone, Debug, PartialEq)]
+pub struct TableRow {
+    pub field: String,
+    pub origin: Option<usize>,
+}
+
+impl TableRow {
+    pub fn new(field: impl Into<String>) -> Self {
+        Self {
+            field: field.into(),
+            origin: None,
+        }
+    }
+}
+
+/// `fields` の並びの行を作る。同じ項目を持つ `previous` の行の元（`origin`）を、上から順に 1 回ずつ引き継ぐ
+pub fn rows_for_fields(fields: &[&str], previous: &[TableRow]) -> Vec<TableRow> {
+    let mut used = vec![false; previous.len()];
+    fields
+        .iter()
+        .map(|&f| {
+            let origin = previous.iter().enumerate().find_map(|(k, r)| {
+                (!used[k] && r.origin.is_some() && r.field == f).then(|| {
+                    used[k] = true;
+                    r.origin
+                })
+            });
+            TableRow {
+                field: f.to_string(),
+                origin: origin.flatten(),
+            }
+        })
+        .collect()
+}
+
 /// 位置の比べ方の許容（インチ。0.025 mm）。端がぴったり接するだけなら、重なりとは見ない
 const ROW_BELOW_EPS: f64 = 0.001;
 
@@ -94,6 +160,12 @@ pub fn next_row_field(field: &str) -> &str {
         Some(i) if i + 1 < ROW_ORDER.len() => ROW_ORDER[i + 1],
         _ => field,
     }
+}
+
+/// 項目名（固定の文字）で「対応する項目」を変えたとき、表示する文字も連動してよいか。
+/// 空・変更前の項目名と一致・既知の項目名のいずれかであれば連動し、自由記入は保護する。
+pub fn label_text_follows_field(prev_text: &str, prev_field: &str) -> bool {
+    prev_text.is_empty() || prev_text == prev_field || KNOWN_FIELDS.contains(&prev_text)
 }
 
 /// テンプレート名に使えない文字（本体の「テンプレート名に使用できない文字が含まれています」）
@@ -514,6 +586,277 @@ impl Document {
             );
         }
         self.selection = (start..self.template.objects.len()).collect();
+    }
+
+    /// `target_idx` が 2 行以上連続する表組（項目名＋項目値ペアの連続行）の一部であれば、その範囲と構成を返す。
+    pub fn table_region_at(&self, target_idx: usize) -> Option<TableRegion> {
+        let gap_tol = 1.0 / tpl::MM_PER_INCH;
+        let x_tol = 1.0 / tpl::MM_PER_INCH;
+        let edge_tol = 2.0 / tpl::MM_PER_INCH;
+        let row_gap = 2.0 / tpl::MM_PER_INCH;
+
+        let captions: Vec<(usize, [f64; 4], bool, &[u8])> = self
+            .template
+            .objects
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| match &o.body {
+                Body::Caption(c) => {
+                    Some((i, o.normalized(), c.is_value_cell(), c.field.0.as_slice()))
+                }
+                _ => None,
+            })
+            .collect();
+
+        let mut pairs: Vec<(usize, usize, [f64; 4], f64, String)> = Vec::new();
+        // 組になれる項目値が 2 つ以上ある（重なったセルがある）項目名。行を一意に決められない
+        let mut ambiguous_labels = BTreeSet::new();
+        for &(li, lr, l_is_val, l_field) in &captions {
+            if l_is_val || l_field.is_empty() {
+                continue;
+            }
+            let lc = (lr[1] + lr[3]) / 2.0;
+            let mut best: Option<(usize, [f64; 4], f64)> = None;
+            let mut candidates = 0;
+            for &(ri, rr, r_is_val, r_field) in &captions {
+                if ri == li || !r_is_val || r_field != l_field {
+                    continue;
+                }
+                let rc = (rr[1] + rr[3]) / 2.0;
+                if rc < lr[1] || rc > lr[3] || lc < rr[1] || lc > rr[3] {
+                    continue;
+                }
+                let gap = (rr[0] - lr[2]).abs();
+                if rr[0] >= lr[0] && gap <= gap_tol {
+                    candidates += 1;
+                    if best.is_none_or(|b| gap < b.2) {
+                        best = Some((ri, rr, gap));
+                    }
+                }
+            }
+            if candidates > 1 {
+                ambiguous_labels.insert(li);
+            }
+            if let Some((ri, rr, _)) = best {
+                let row_rect = [
+                    lr[0].min(rr[0]),
+                    lr[1].min(rr[1]),
+                    lr[2].max(rr[2]),
+                    lr[3].max(rr[3]),
+                ];
+                let divider_x = (lr[2] + rr[0]) / 2.0;
+                let Body::Caption(c) = &self.template.objects[li].body else {
+                    continue;
+                };
+                pairs.push((li, ri, row_rect, divider_x, c.field.to_string_lossy()));
+            }
+        }
+
+        // 1 つの項目値に 2 つ以上の項目名が付く（重なったセルがある）と、行を一意に決められない
+        let mut value_users: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
+        for &(_, r, _, _, _) in &pairs {
+            *value_users.entry(r).or_default() += 1;
+        }
+
+        let seed = pairs
+            .iter()
+            .find(|&&(l, r, _, _, _)| l == target_idx || r == target_idx)?
+            .clone();
+
+        let mut aligned: Vec<(usize, usize, [f64; 4], f64, String)> = pairs
+            .into_iter()
+            .filter(|(_, _, rr, div_x, _)| {
+                (*div_x - seed.3).abs() <= x_tol
+                    && (rr[0] - seed.2[0]).abs() <= edge_tol
+                    && (rr[2] - seed.2[2]).abs() <= edge_tol
+            })
+            .collect();
+        aligned.sort_by(|a, b| a.2[1].total_cmp(&b.2[1]));
+
+        let seed_pos = aligned
+            .iter()
+            .position(|(l, r, _, _, _)| *l == seed.0 && *r == seed.1)?;
+        // 上下の行の隙間。負なら縦に重なっていて、どちらが上の行か決められない
+        let gap = |upper: usize, lower: usize| aligned[lower].2[1] - aligned[upper].2[3];
+        let mut start = seed_pos;
+        while start > 0 && gap(start - 1, start) <= row_gap {
+            if gap(start - 1, start) < -ROW_BELOW_EPS {
+                return None;
+            }
+            start -= 1;
+        }
+        let mut end = seed_pos;
+        while end + 1 < aligned.len() && gap(end, end + 1) <= row_gap {
+            if gap(end, end + 1) < -ROW_BELOW_EPS {
+                return None;
+            }
+            end += 1;
+        }
+        let group = &aligned[start..=end];
+        if group.len() < 2
+            || group
+                .iter()
+                .any(|(l, r, _, _, _)| value_users[r] > 1 || ambiguous_labels.contains(l))
+        {
+            return None;
+        }
+
+        let mut x0 = f64::INFINITY;
+        let mut y0 = f64::INFINITY;
+        let mut x1 = f64::NEG_INFINITY;
+        let mut y1 = f64::NEG_INFINITY;
+        let mut rows = Vec::with_capacity(group.len());
+        let mut fields = Vec::with_capacity(group.len());
+        for (l, r, rr, _, field) in group {
+            x0 = x0.min(rr[0]);
+            y0 = y0.min(rr[1]);
+            x1 = x1.max(rr[2]);
+            y1 = y1.max(rr[3]);
+            rows.push((*l, *r));
+            fields.push(field.clone());
+        }
+        let w = (x1 - x0).max(1e-9);
+        let pct = (((seed.3 - x0) / w) * 100.0).round().clamp(1.0, 99.0) as u32;
+        Some(TableRegion {
+            rows,
+            rect: [x0, y0, x1, y1],
+            fields,
+            label_pct: pct,
+            seed: target_idx,
+        })
+    }
+
+    /// 既存の表組（`region`）を `rows` の並びに置き換える（Undo 1 回）。
+    ///
+    /// - 元の行（`origin`）を持つ行は、その部品の書式・自由見出し・重ね順をそのまま引き継ぐ。
+    ///   項目を変えた行は、見出しが自由記入でなければ見出しも新しい項目名にする。
+    /// - 新しい行は先頭行の書式を写し、残った表組の部品のうち最も前面のもののすぐ前に置く。
+    /// - `label_ratio` が `None`（列幅を編集していない）なら、各セルの左右の位置を保つ。
+    /// - 行の構成も順序も変わらなければ、各セルの上下の位置も保つ。
+    ///
+    /// `region` が今の文書の表組と一致しない（開いた後に文書が変わった）ときは何もせず `false`。
+    pub fn replace_table_region(
+        &mut self,
+        region: &TableRegion,
+        rows: &[TableRow],
+        label_ratio: Option<f64>,
+    ) -> bool {
+        let Some(&(first_l, first_r)) = region.rows.first() else {
+            return false;
+        };
+        if rows.is_empty() || self.table_region_at(region.seed).as_ref() != Some(region) {
+            return false;
+        }
+
+        let n_old = region.rows.len();
+        let mut used = vec![false; n_old];
+        let origins: Vec<Option<usize>> = rows
+            .iter()
+            .map(|row| {
+                let o = row.origin.filter(|&o| o < n_old && !used[o])?;
+                used[o] = true;
+                Some(o)
+            })
+            .collect();
+        let keep_y = rows.len() == n_old && origins.iter().enumerate().all(|(k, &o)| o == Some(k));
+
+        let rect_of = |i: usize| self.template.objects[i].normalized();
+        let [x0, y0, x1, y1] = region.rect;
+        let row_h = (y1 - y0) / rows.len() as f64;
+        let mut placed: Vec<(Option<usize>, Object, Object)> = Vec::with_capacity(rows.len());
+        for (k, (row, &origin)) in rows.iter().zip(&origins).enumerate() {
+            let (src_l, src_r) = origin.map_or((first_l, first_r), |o| region.rows[o]);
+            let (lr, rr) = (rect_of(src_l), rect_of(src_r));
+            let mut l_obj = self.template.objects[src_l].clone();
+            let mut r_obj = self.template.objects[src_r].clone();
+            // 項目を変えていない既存の行は、項目のバイト列を書き直さない（CP932 の再エンコードで元のバイト列が変わり得る）
+            let field_changed = origin.is_none_or(|o| region.fields[o] != row.field);
+            if let Body::Caption(c) = &mut l_obj.body {
+                if origin.is_none()
+                    || (field_changed
+                        && label_text_follows_field(
+                            &c.text.to_string_lossy(),
+                            &c.field.to_string_lossy(),
+                        ))
+                {
+                    c.text = SjisString::from_str(&row.field);
+                }
+                if field_changed {
+                    c.field = SjisString::from_str(&row.field);
+                }
+            }
+            if let Body::Caption(c) = &mut r_obj.body {
+                if origin.is_none() {
+                    c.text = SjisString::from_str("");
+                }
+                if field_changed {
+                    c.field = SjisString::from_str(&row.field);
+                }
+            }
+            let (ly, ry) = if keep_y {
+                ([lr[1], lr[3]], [rr[1], rr[3]])
+            } else {
+                let top = y0 + k as f64 * row_h;
+                ([top, top + row_h], [top, top + row_h])
+            };
+            let (lx, rx) = match label_ratio {
+                Some(ratio) => {
+                    let div = x0 + (x1 - x0) * ratio.clamp(0.1, 0.6);
+                    ([x0, div], [div, x1])
+                }
+                None => ([lr[0], lr[2]], [rr[0], rr[2]]),
+            };
+            l_obj.rect = [lx[0], ly[0], lx[1], ly[1]];
+            r_obj.rect = [rx[0], ry[0], rx[1], ry[1]];
+            placed.push((origin, l_obj, r_obj));
+        }
+
+        // 元の部品の位置（重ね順）ごとに、置き換え後の部品を決める
+        let mut kept: std::collections::HashMap<usize, Object> = std::collections::HashMap::new();
+        let mut added = Vec::new();
+        for (origin, l_obj, r_obj) in placed {
+            match origin {
+                Some(o) => {
+                    let (l, r) = region.rows[o];
+                    kept.insert(l, l_obj);
+                    kept.insert(r, r_obj);
+                }
+                None => {
+                    added.push(l_obj);
+                    added.push(r_obj);
+                }
+            }
+        }
+        let old: BTreeSet<usize> = region.rows.iter().flat_map(|&(l, r)| [l, r]).collect();
+        let anchor = kept
+            .keys()
+            .copied()
+            .max()
+            .or_else(|| old.first().copied())
+            .unwrap_or(0);
+
+        self.checkpoint(None);
+        let objects = std::mem::take(&mut self.template.objects);
+        let mut selection = BTreeSet::new();
+        for (i, obj) in objects.into_iter().enumerate() {
+            if old.contains(&i) {
+                if let Some(updated) = kept.remove(&i) {
+                    selection.insert(self.template.objects.len());
+                    self.template.objects.push(updated);
+                }
+            } else {
+                self.template.objects.push(obj);
+            }
+            if i == anchor {
+                for obj in std::mem::take(&mut added) {
+                    selection.insert(self.template.objects.len());
+                    self.template.objects.push(obj);
+                }
+            }
+        }
+        self.selection = selection;
+        true
     }
 
     fn push_field_row(
@@ -2514,6 +2857,277 @@ mod tests {
         d.undo();
         assert!(d.template.objects.is_empty());
         assert!(!d.can_undo());
+    }
+
+    fn table_doc(fields: &[&str]) -> Document {
+        let mut d = Document::new(Template::default(), "t", None);
+        let fields: Vec<String> = fields.iter().map(|f| f.to_string()).collect();
+        // 1 行 0.5 in、項目名の列は 1.2 in（40%）
+        d.add_field_table(
+            &fields,
+            [1.0, 2.0, 4.0, 2.0 + 0.5 * fields.len() as f64],
+            0.4,
+        );
+        d.selection.clear();
+        d
+    }
+
+    fn caption_of(d: &Document, i: usize) -> &CaptionBody {
+        match &d.template.objects[i].body {
+            Body::Caption(c) => c,
+            _ => panic!("{i} は文字項目ではない"),
+        }
+    }
+
+    fn near(a: [f64; 4], b: [f64; 4]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9)
+    }
+
+    #[test]
+    fn rows_for_fields_inherits_origins_once_per_matching_row() {
+        let prev = vec![
+            TableRow {
+                field: "工種".into(),
+                origin: Some(0),
+            },
+            TableRow {
+                field: "工種".into(),
+                origin: Some(1),
+            },
+            TableRow::new("種別"),
+        ];
+        let rows = rows_for_fields(&["種別", "工種", "工種", "工種"], &prev);
+        let origins: Vec<Option<usize>> = rows.iter().map(|r| r.origin).collect();
+        assert_eq!(origins, [None, Some(0), Some(1), None]);
+    }
+
+    #[test]
+    fn replace_table_keeps_each_duplicate_field_row_by_origin() {
+        let mut d = table_doc(&["工種", "工種"]);
+        // 同じ項目の 2 行に、別々の自由見出しと書式を付ける
+        let Body::Caption(c) = &mut d.template.objects[0].body else {
+            unreachable!()
+        };
+        c.text = SjisString::from_str("上の見出し");
+        let Body::Caption(c) = &mut d.template.objects[2].body else {
+            unreachable!()
+        };
+        c.text = SjisString::from_str("下の見出し");
+        c.fmt[0] ^= 0xff;
+        let lower_fmt = c.fmt;
+        let region = d.table_region_at(0).expect("表組");
+        // 並べ替えて 1 行足す
+        let mut rows = region.edit_rows();
+        rows.swap(0, 1);
+        rows.push(TableRow::new("工種"));
+        assert!(d.replace_table_region(&region, &rows, None));
+        let region = d.table_region_at(0).expect("表組");
+        let texts: Vec<String> = region
+            .rows
+            .iter()
+            .map(|&(l, _)| caption_of(&d, l).text.to_string_lossy())
+            .collect();
+        assert_eq!(texts, ["下の見出し", "上の見出し", "工種"]);
+        assert_eq!(caption_of(&d, region.rows[0].0).fmt, lower_fmt);
+        // 行を消しても、残った行は自分の見出しを保つ
+        let mut rows = region.edit_rows();
+        rows.remove(0);
+        assert!(d.replace_table_region(&region, &rows, None));
+        let region = d.table_region_at(0).expect("表組");
+        let texts: Vec<String> = region
+            .rows
+            .iter()
+            .map(|&(l, _)| caption_of(&d, l).text.to_string_lossy())
+            .collect();
+        assert_eq!(texts, ["上の見出し", "工種"]);
+    }
+
+    #[test]
+    fn replace_table_changing_field_follows_fixed_label_but_protects_free_text() {
+        let mut d = table_doc(&["工種", "種別"]);
+        let Body::Caption(c) = &mut d.template.objects[2].body else {
+            unreachable!()
+        };
+        c.text = SjisString::from_str("自由な見出し");
+        let region = d.table_region_at(0).expect("表組");
+        let rows = rows_for_fields(&["細別", "測点"], &[])
+            .into_iter()
+            .zip(region.edit_rows())
+            .map(|(new, old)| TableRow {
+                field: new.field,
+                origin: old.origin,
+            })
+            .collect::<Vec<_>>();
+        assert!(d.replace_table_region(&region, &rows, None));
+        assert_eq!(caption_of(&d, 0).text.to_string_lossy(), "細別");
+        assert_eq!(caption_of(&d, 1).field.to_string_lossy(), "細別");
+        assert_eq!(caption_of(&d, 2).text.to_string_lossy(), "自由な見出し");
+        assert_eq!(caption_of(&d, 2).field.to_string_lossy(), "測点");
+    }
+
+    #[test]
+    fn replace_table_keeps_column_positions_unless_ratio_is_edited() {
+        let mut d = table_doc(&["工種", "種別"]);
+        // 列境界ドラッグ相当: 項目名の列を 70% にする（編集欄の範囲 10〜60% の外）
+        for (l, r) in [(0, 1), (2, 3)] {
+            d.template.objects[l].rect[2] = 3.1;
+            d.template.objects[r].rect[0] = 3.1;
+        }
+        let region = d.table_region_at(0).expect("表組");
+        assert_eq!(region.label_pct, 70);
+        let mut rows = region.edit_rows();
+        rows.push(TableRow::new("細別"));
+        assert!(d.replace_table_region(&region, &rows, None));
+        for i in [0, 2, 4] {
+            assert!(
+                (d.template.objects[i].normalized()[2] - 3.1).abs() < 1e-9,
+                "{i}"
+            );
+            assert!((d.template.objects[i + 1].normalized()[0] - 3.1).abs() < 1e-9);
+        }
+        // 割合を編集したら、その割合で揃える
+        let region = d.table_region_at(0).expect("表組");
+        assert!(d.replace_table_region(&region, &region.edit_rows(), Some(0.5)));
+        assert!((d.template.objects[0].normalized()[2] - 2.5).abs() < 1e-9);
+        assert!((d.template.objects[5].normalized()[0] - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn replace_table_without_structural_change_keeps_row_heights() {
+        let mut d = table_doc(&["工種", "種別"]);
+        // 1 行目だけ高さを変える（下の行は上に詰めて接したまま）
+        for i in [0, 1] {
+            d.template.objects[i].rect[3] = 2.3;
+        }
+        for i in [2, 3] {
+            d.template.objects[i].rect[1] = 2.3;
+        }
+        let before: Vec<[f64; 4]> = d.template.objects.iter().map(|o| o.rect).collect();
+        let region = d.table_region_at(0).expect("表組");
+        assert!(d.replace_table_region(&region, &region.edit_rows(), None));
+        let after: Vec<[f64; 4]> = d.template.objects.iter().map(|o| o.rect).collect();
+        assert!(before.iter().zip(&after).all(|(a, b)| near(*a, *b)));
+    }
+
+    #[test]
+    fn replace_table_preserves_stacking_relative_to_other_objects() {
+        let mut d = table_doc(&["工種", "種別"]);
+        // 0,1 = 1 行目 / 2 = 写真枠 / 3,4 = 2 行目（写真枠より前面）
+        d.add_picture([0.5, 1.5, 4.5, 4.0]);
+        let pic = d.template.objects.remove(4);
+        d.template.objects.insert(2, pic);
+        d.selection.clear();
+        let region = d.table_region_at(0).expect("表組");
+        assert_eq!(region.rows, [(0, 1), (3, 4)]);
+        // 列幅を変え、行も 1 つ足す
+        let mut rows = region.edit_rows();
+        rows.push(TableRow::new("細別"));
+        assert!(d.replace_table_region(&region, &rows, Some(0.3)));
+        assert!(matches!(d.template.objects[2].body, Body::Picture(_)));
+        let fields: Vec<String> = [0, 3, 5]
+            .iter()
+            .map(|&i| caption_of(&d, i).field.to_string_lossy())
+            .collect();
+        // 下段は写真枠より前面のまま。足した行は表組の最前面のすぐ後ろ
+        assert_eq!(fields, ["工種", "種別", "細別"]);
+        assert_eq!(d.selection, [0, 1, 3, 4, 5, 6].into());
+        d.undo();
+        assert_eq!(d.template.objects.len(), 5);
+        assert!(matches!(d.template.objects[2].body, Body::Picture(_)));
+    }
+
+    #[test]
+    fn table_region_rejects_overlapping_duplicate_label() {
+        let mut d = table_doc(&["工種", "種別"]);
+        // 1 行目の項目名と同じ項目・位置の項目名を重ねる
+        let dup = d.template.objects[0].clone();
+        d.template.objects.push(dup);
+        assert_eq!(d.table_region_at(0), None);
+        assert_eq!(d.table_region_at(3), None);
+    }
+
+    #[test]
+    fn table_region_rejects_vertically_overlapping_rows() {
+        let mut d = table_doc(&["工種", "種別"]);
+        // 2 行目と同じ位置に、もう 1 組の行を重ねる（別の項目値なので値の重複には当たらない）
+        let (l, r) = (d.template.objects[2].clone(), d.template.objects[3].clone());
+        d.template.objects.push(l);
+        d.template.objects.push(r);
+        assert_eq!(d.table_region_at(0), None);
+        // 少しずらして縦に重ねても同じ（重なった行は自分の項目値と組になる）
+        for i in [4, 5] {
+            d.template.objects[i].rect[1] += 0.3;
+            d.template.objects[i].rect[3] += 0.3;
+        }
+        assert_eq!(d.table_region_at(0), None);
+    }
+
+    #[test]
+    fn replace_table_rejects_stale_region() {
+        let mut d = table_doc(&["工種", "種別"]);
+        let region = d.table_region_at(0).expect("表組");
+        d.template.objects.remove(3);
+        assert!(!d.replace_table_region(&region, &region.edit_rows(), None));
+        assert_eq!(d.template.objects.len(), 3);
+        // 「元に戻す」の段は積まれていない（表組を置いた 1 段だけ）
+        d.undo();
+        assert!(d.template.objects.is_empty());
+        assert!(!d.can_undo());
+    }
+
+    #[test]
+    fn replace_table_opened_from_lower_row_applies_with_slightly_shifted_divider() {
+        // 幅 3 in の 2 行。上段の境界は左端から 1.20 in、下段は 1.23 in（差は検出許容の 1 mm 以内）
+        let mut d = table_doc(&["工種", "種別"]);
+        d.template.objects[2].rect[2] = 2.23;
+        d.template.objects[3].rect[0] = 2.23;
+        let from_upper = d.table_region_at(0).expect("上段から");
+        let from_lower = d.table_region_at(2).expect("下段から");
+        assert_ne!(from_upper.label_pct, from_lower.label_pct);
+        assert!(d.replace_table_region(&from_lower, &from_lower.edit_rows(), None));
+        assert!(near(d.template.objects[2].rect, [1.0, 2.5, 2.23, 3.0]));
+        assert!(near(d.template.objects[3].rect, [2.23, 2.5, 4.0, 3.0]));
+    }
+
+    #[test]
+    fn table_region_rejects_overlapping_duplicate_value() {
+        let mut d = table_doc(&["工種", "種別"]);
+        // 1 行目の項目値と同じ項目・位置の項目値を重ねる（項目名から見て組の相手を決められない）
+        let dup = d.template.objects[1].clone();
+        d.template.objects.push(dup);
+        for i in 0..d.template.objects.len() {
+            assert_eq!(d.table_region_at(i), None, "{i} から開いた");
+        }
+    }
+
+    #[test]
+    fn replace_table_keeps_field_bytes_of_unchanged_rows() {
+        let mut d = table_doc(&["工種", "種別"]);
+        // CP932 に再エンコードすると変わるバイト列（NEC 選定 IBM 拡張の FA 4A、末尾の不完全な 81）
+        let raw = [vec![0xFA, 0x4A], vec![0x8D, 0x48, 0x81]];
+        for (row, bytes) in raw.iter().enumerate() {
+            for i in [row * 2, row * 2 + 1] {
+                if let Body::Caption(c) = &mut d.template.objects[i].body {
+                    c.field = SjisString(bytes.clone());
+                }
+            }
+        }
+        let region = d.table_region_at(0).expect("表組");
+        let mut rows = region.edit_rows();
+        rows.push(TableRow::new("細別"));
+        assert!(d.replace_table_region(&region, &rows, Some(0.5)));
+        for (row, bytes) in raw.iter().enumerate() {
+            assert_eq!(&caption_of(&d, row * 2).field.0, bytes);
+            assert_eq!(&caption_of(&d, row * 2 + 1).field.0, bytes);
+        }
+        // 項目を変えた行だけ、新しい項目で書き直す
+        let region = d.table_region_at(0).expect("表組");
+        let mut rows = region.edit_rows();
+        rows[0].field = "種別".into();
+        assert!(d.replace_table_region(&region, &rows, None));
+        assert_eq!(caption_of(&d, 0).field.to_string_lossy(), "種別");
+        assert_eq!(caption_of(&d, 1).field.to_string_lossy(), "種別");
+        assert_eq!(&caption_of(&d, 2).field.0, &raw[1]);
     }
 
     #[test]

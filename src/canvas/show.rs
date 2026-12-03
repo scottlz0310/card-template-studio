@@ -227,6 +227,7 @@ pub fn show(
         st.status = None;
     }
 
+    let mut action = CanvasAction::None;
     if resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
@@ -234,9 +235,14 @@ pub fn show(
     }
     if resp.double_clicked()
         && let Some(p) = resp.interact_pointer_pos()
-        && interaction::double_click(doc, xf.inch(p), &env)
     {
-        st.focus_text = true;
+        match interaction::double_click(doc, xf.inch(p), &env) {
+            interaction::DoubleClickResult::FocusProps => st.focus_text = true,
+            interaction::DoubleClickResult::EditTable(region) => {
+                action = CanvasAction::EditTable(region);
+            }
+            interaction::DoubleClickResult::None => {}
+        }
     }
 
     // ----- 選択の表示 -----
@@ -315,7 +321,6 @@ pub fn show(
     draw_rulers(&painter, area, &xf, st.cursor_inch, &colors);
 
     // ----- 右クリックの操作 -----
-    let mut action = CanvasAction::None;
     if resp.secondary_clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {

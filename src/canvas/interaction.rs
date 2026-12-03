@@ -8,7 +8,7 @@ use super::geometry::{Handle, bounds_of, norm};
 use super::snap::{best_snap, candidates, snap, snap_point};
 use super::state::Drag;
 use super::tool::{TableSpec, Tool, default_size, place};
-use crate::doc::{ClickMods, Document};
+use crate::doc::{ClickMods, Document, TableRegion};
 use crate::layout::CardFrame;
 use crate::tpl::{Body, MM_PER_INCH};
 
@@ -645,13 +645,34 @@ pub(super) fn click(doc: &mut Document, tool: &mut Tool, p: Pt, env: &Env) {
 }
 
 /// ダブルクリック。文字項目の上なら選んで、文字欄を編集する合図（`true`）を返す
-pub(super) fn double_click(doc: &mut Document, p: Pt, env: &Env) -> bool {
+/// ダブルクリックの結果
+#[derive(Debug, PartialEq)]
+pub(super) enum DoubleClickResult {
+    None,
+    FocusProps,
+    EditTable(TableRegion),
+}
+
+/// ダブルクリック。
+/// - 2 行以上連続する表組の一部なら表組全体を選択して「表組の編集」を要求
+/// - 単一の文字項目ならその部品を選択してプロパティ欄のテキスト入力へフォーカス
+/// - 施工管理値ならその部品を選択してプロパティ欄の施工管理値設定へフォーカス
+pub(super) fn double_click(doc: &mut Document, p: Pt, env: &Env) -> DoubleClickResult {
     match hit_object(doc, p, env.hit_tol) {
         Some(i) if matches!(doc.template.objects[i].body, Body::Caption(_)) => {
-            doc.selection = [i].into();
-            true
+            if let Some(region) = doc.table_region_at(i) {
+                doc.selection = region.rows.iter().flat_map(|&(l, r)| [l, r]).collect();
+                DoubleClickResult::EditTable(region)
+            } else {
+                doc.selection = [i].into();
+                DoubleClickResult::FocusProps
+            }
         }
-        _ => false,
+        Some(i) if matches!(doc.template.objects[i].body, Body::CmValue(_)) => {
+            doc.selection = [i].into();
+            DoubleClickResult::FocusProps
+        }
+        _ => DoubleClickResult::None,
     }
 }
 
@@ -1377,16 +1398,51 @@ mod tests {
     }
 
     #[test]
-    fn double_click_focuses_text_only_for_captions() {
+    fn double_click_routes_caption_table_and_cm_value() {
         let frame = card_frame(&Template::default());
         let env = env_with(&frame, NO_MODS);
+        // 単一文字項目はテキストフォーカス
         let mut doc = doc_of(two_and_picture());
-        assert!(double_click(&mut doc, (3.5, 1.25), &env));
+        assert_eq!(
+            double_click(&mut doc, (3.5, 1.25), &env),
+            DoubleClickResult::FocusProps
+        );
         assert_eq!(doc.selection, [1].into());
+        // 写真枠と空白は何もしない
         let mut doc = doc_of(two_and_picture());
-        assert!(!double_click(&mut doc, (5.5, 1.5), &env), "写真枠");
+        assert_eq!(
+            double_click(&mut doc, (5.5, 1.5), &env),
+            DoubleClickResult::None,
+            "写真枠"
+        );
         assert!(doc.selection.is_empty());
-        assert!(!double_click(&mut doc, (0.2, 3.0), &env), "何も無い所");
+        assert_eq!(
+            double_click(&mut doc, (0.2, 3.0), &env),
+            DoubleClickResult::None,
+            "何も無い所"
+        );
+
+        // 2 行以上連続する表組は表組全体を選択して EditTable を返す
+        let mut doc_tbl = Document::new(Template::default(), "tbl", None);
+        doc_tbl.add_field_table(&["工種".into(), "種別".into()], [1.0, 1.0, 4.0, 2.0], 0.35);
+        doc_tbl.selection.clear();
+        let res = double_click(&mut doc_tbl, (2.5, 1.25), &env);
+        let DoubleClickResult::EditTable(region) = res else {
+            panic!("expected EditTable, got {res:?}");
+        };
+        assert_eq!(region.fields, vec!["工種", "種別"]);
+        assert_eq!(region.label_pct, 35);
+        assert_eq!(doc_tbl.selection, [0, 1, 2, 3].into());
+
+        // 施工管理値は FocusProps を返す
+        let mut doc_cm = Document::new(Template::default(), "cm", None);
+        doc_cm.add_cm_value([1.0, 1.0, 3.0, 2.0]);
+        doc_cm.selection.clear();
+        assert_eq!(
+            double_click(&mut doc_cm, (2.0, 1.5), &env),
+            DoubleClickResult::FocusProps
+        );
+        assert_eq!(doc_cm.selection, [0].into());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! 配置ツールと、ドラッグで部品を置く操作。
 
-use crate::doc::Document;
+use crate::doc::{Document, TableRow, rows_for_fields};
 use crate::tpl::MM_PER_INCH;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,21 +16,23 @@ pub enum Tool {
     CmValue,
 }
 
-/// 「表組の挿入」で決めた内容。項目を上から並べ、項目名の列は幅の `label_pct` %
+/// 「表組の挿入」「表組の編集」で決めた内容。行を上から並べ、項目名の列は幅の `label_pct` %
 #[derive(Clone, Debug, PartialEq)]
 pub struct TableSpec {
-    pub fields: Vec<String>,
+    pub rows: Vec<TableRow>,
     pub label_pct: u32,
+}
+
+impl TableSpec {
+    pub fn fields(&self) -> Vec<String> {
+        self.rows.iter().map(|r| r.field.clone()).collect()
+    }
 }
 
 impl Default for TableSpec {
     fn default() -> Self {
         Self {
-            fields: crate::doc::TABLE_PRESETS[0]
-                .1
-                .iter()
-                .map(|f| (*f).to_string())
-                .collect(),
+            rows: rows_for_fields(crate::doc::TABLE_PRESETS[0].1, &[]),
             label_pct: 32,
         }
     }
@@ -73,10 +75,7 @@ pub(super) fn default_size(tool: Tool, table: &TableSpec) -> (f64, f64) {
     match tool {
         Tool::Picture => (mm(80.0), mm(60.0)),
         Tool::Row => (mm(70.0), mm(5.0)),
-        Tool::Table => (
-            mm(70.0),
-            mm(TABLE_ROW_MM * table.fields.len().max(1) as f64),
-        ),
+        Tool::Table => (mm(70.0), mm(TABLE_ROW_MM * table.rows.len().max(1) as f64)),
         Tool::CmValue => (mm(70.0), mm(20.0)),
         _ => (mm(25.0), mm(5.0)),
     }
@@ -120,7 +119,7 @@ pub(super) fn place(
             doc.selection = [a, b].into();
         }
         Tool::Table => {
-            doc.add_field_table(&table.fields, r, table.label_pct as f64 / 100.0);
+            doc.add_field_table(&table.fields(), r, table.label_pct as f64 / 100.0);
         }
         Tool::CmValue => {
             doc.add_cm_value(r);

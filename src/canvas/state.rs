@@ -73,4 +73,5 @@ pub enum CanvasAction {
     ContextDelete,
     ContextFront,
     ContextBack,
+    EditTable(crate::doc::TableRegion),
 }
