@@ -270,6 +270,69 @@ impl CmValueLayout {
     }
 }
 
+/// 施工管理値の項目名表示（`CmValueBody.name_style`）。範囲外（3 以上）は `None` とし、
+/// ユーザーが編集しない限り元の値を保持する
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CmValueNameStyle {
+    NameOnly,
+    SymbolOnly,
+    NameAndSymbol,
+}
+
+impl CmValueNameStyle {
+    pub const ALL: [Self; 3] = [Self::NameOnly, Self::SymbolOnly, Self::NameAndSymbol];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NameOnly => "項目名のみ",
+            Self::SymbolOnly => "記号のみ",
+            Self::NameAndSymbol => "項目名[記号]",
+        }
+    }
+
+    pub fn code(self) -> u32 {
+        match self {
+            Self::NameOnly => 0,
+            Self::SymbolOnly => 1,
+            Self::NameAndSymbol => 2,
+        }
+    }
+
+    pub fn from_code(code: u32) -> Option<Self> {
+        match code {
+            0 => Some(Self::NameOnly),
+            1 => Some(Self::SymbolOnly),
+            2 => Some(Self::NameAndSymbol),
+            _ => None,
+        }
+    }
+}
+
+/// 施工管理値の既定色（COLORREF = 0x00BBGGRR。本体既定: 設計=青, 実測=赤）
+pub const CM_DEFAULT_DESIGN_COLOR: u32 = 0x00ff_0000;
+pub const CM_DEFAULT_ACTUAL_COLOR: u32 = 0x0000_00ff;
+
+impl Default for CmValueBody {
+    fn default() -> Self {
+        Self {
+            text: SjisString::from_str("0"),
+            c0: 0,
+            count: 3,
+            design_color: CM_DEFAULT_DESIGN_COLOR,
+            actual_color: CM_DEFAULT_ACTUAL_COLOR,
+            border_color: 0,
+            face: string_to_fixed(DEFAULT_FACE),
+            fmt: default_format(10),
+            layout: CmValueLayout::Horizontal.code(),
+            name_style: CmValueNameStyle::NameAndSymbol.code(),
+            has_border: 1,
+            border_weight: 0,
+            x144: 0,
+            ext: Some((0, 0, Vec::new())),
+        }
+    }
+}
+
 impl CmValueBody {
     pub fn layout_kind(&self) -> Option<CmValueLayout> {
         CmValueLayout::from_code(self.layout)
@@ -277,6 +340,34 @@ impl CmValueBody {
 
     pub fn set_layout_kind(&mut self, layout: CmValueLayout) {
         self.layout = layout.code();
+    }
+
+    pub fn name_style_kind(&self) -> Option<CmValueNameStyle> {
+        CmValueNameStyle::from_code(self.name_style)
+    }
+
+    pub fn set_name_style_kind(&mut self, style: CmValueNameStyle) {
+        self.name_style = style.code();
+    }
+
+    /// 差を表示するか（OBJ1 のときは false 扱い）
+    pub fn show_diff(&self) -> bool {
+        self.ext.as_ref().is_some_and(|(d, _, _)| *d != 0)
+    }
+
+    /// 項目文字揃えが中央か（0 = 左, 1 = 中央。2 以上も本体は左扱い）
+    pub fn align_center(&self) -> bool {
+        self.ext.as_ref().is_some_and(|(_, a, _)| *a == 1)
+    }
+
+    pub fn set_show_diff(&mut self, show: bool) {
+        let ext = self.ext.get_or_insert_with(|| (0, 0, Vec::new()));
+        ext.0 = show as u32;
+    }
+
+    pub fn set_align_center(&mut self, center: bool) {
+        let ext = self.ext.get_or_insert_with(|| (0, 0, Vec::new()));
+        ext.1 = center as u32;
     }
 }
 

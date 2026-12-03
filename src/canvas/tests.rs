@@ -1015,3 +1015,30 @@ fn cm_value_preview_label_and_draw_cover_all_layouts() {
         show(ui, &mut doc, &mut view, &mut st, &mut tool);
     });
 }
+
+#[test]
+fn place_cm_value_tool_uses_default_colors_and_roundtrips() {
+    let mut doc = Document::new(Template::default(), "cm-place", None);
+    let table = TableSpec::default();
+    place(&mut doc, Tool::CmValue, (0.5, 0.5), (0.5, 0.5), &table);
+    assert_eq!(doc.template.objects.len(), 1);
+    let obj = &doc.template.objects[0];
+    assert_eq!(obj.kind, tpl::KIND_CM_VALUE);
+    assert_eq!(obj.tag_version, 2);
+    let Body::CmValue(c) = &obj.body else {
+        panic!("expected CmValue");
+    };
+    assert_eq!(c.design_color, tpl::CM_DEFAULT_DESIGN_COLOR);
+    assert_eq!(c.actual_color, tpl::CM_DEFAULT_ACTUAL_COLOR);
+    assert_eq!(c.layout_kind(), Some(tpl::CmValueLayout::Horizontal));
+    assert_eq!(
+        c.name_style_kind(),
+        Some(tpl::CmValueNameStyle::NameAndSymbol)
+    );
+    assert!(c.ext.is_some());
+
+    // バイナリ往復一致
+    let bytes = doc.template.to_bytes();
+    let parsed = Template::parse(&bytes).expect("roundtrip new CmValue");
+    assert_eq!(parsed.objects[0], doc.template.objects[0]);
+}

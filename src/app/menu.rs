@@ -263,6 +263,7 @@ impl StudioApp {
                 (Tool::Label, "Ａ", "T"),
                 (Tool::Value, "▭", "D"),
                 (Tool::Row, "☰", "R"),
+                (Tool::CmValue, "⊞", "M"),
             ] {
                 let selected = self.tool == t;
                 let text = RichText::new(format!("{icon} {}", t.label())).color(if selected { Color32::WHITE } else { ui.visuals().text_color() });

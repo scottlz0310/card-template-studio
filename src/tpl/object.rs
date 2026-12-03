@@ -28,7 +28,7 @@ impl Object {
         let (kind, tag_version) = match &body {
             Body::Picture(_) => (KIND_PICTURE, 1),
             Body::Caption(_) => (KIND_CAPTION, 2),
-            Body::CmValue(_) => (KIND_CM_VALUE, 1),
+            Body::CmValue(c) => (KIND_CM_VALUE, if c.ext.is_some() { 2 } else { 1 }),
             Body::Passthrough(_) => unreachable!("透過保持のオブジェクトは読み込みでしか作らない"),
         };
         Self {
