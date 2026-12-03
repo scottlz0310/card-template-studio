@@ -414,6 +414,12 @@ fn caption_ref(doc: &Document, i: usize) -> &tpl::CaptionBody {
     }
 }
 
+/// 項目名（固定の文字）で「対応する項目」を変えたとき、表示する文字も連動してよいか。
+/// 空・変更前の項目名と一致・既知の項目名のいずれかであれば連動し、自由記入は保護する。
+fn should_sync_caption_text(prev_text: &str, prev_field: &str) -> bool {
+    prev_text.is_empty() || prev_text == prev_field || KNOWN_FIELDS.contains(&prev_text)
+}
+
 fn caption_props(
     ui: &mut egui::Ui,
     doc: &mut Document,
@@ -462,7 +468,18 @@ fn caption_props(
         doc,
         &format!("field-{i}"),
         |d| caption_ref(d, i).field.to_string_lossy(),
-        |d, v| caption_mut(d, i).field = SjisString::from_str(&v),
+        |d, v| {
+            let c = caption_mut(d, i);
+            let prev_field = c.field.to_string_lossy();
+            let prev_text = c.text.to_string_lossy();
+            c.field = SjisString::from_str(&v);
+            if !c.is_value_cell()
+                && !v.is_empty()
+                && should_sync_caption_text(&prev_text, &prev_field)
+            {
+                c.text = SjisString::from_str(&v);
+            }
+        },
         |v| {
             ui.horizontal(|ui| {
                 let label = ui.label(if is_value {
@@ -498,7 +515,8 @@ fn caption_props(
         },
     );
     if !is_value
-        && caption_ref(doc, i).text.is_empty()
+        && !caption_ref(doc, i).field.is_empty()
+        && caption_ref(doc, i).text != caption_ref(doc, i).field
         && ui.small_button("項目名を表示する文字にする").clicked()
     {
         doc.checkpoint(None);
@@ -1143,7 +1161,7 @@ mod tests {
                 "この図形・部品は、本体で作られたままのバイト列を保持",
             ),
             (
-                vec![caption("見出し", "写真タイトル", false, 0.1)],
+                vec![caption("写真タイトル", "写真タイトル", false, 0.1)],
                 "表示する文字",
             ),
             (vec![caption("", "写真タイトル", true, 0.1)], "表示する項目"),
@@ -2026,5 +2044,70 @@ mod tests {
             before
         );
         assert!(h_bottom.state().doc.notice.is_some());
+    }
+
+    #[test]
+    fn caption_field_change_syncs_text_and_undoes_in_one_step() {
+        // (1) text == field の場合は連動し、Undo 1 回で両方戻る
+        let mut h = harness(vec![caption("工種", "工種", false, 0.2)], &[0]);
+        h.get_by_label("対応する項目").click();
+        h.run();
+        h.get_by_label("種別").click();
+        h.run();
+        assert_eq!(caption_body(&h, 0).field.to_string_lossy(), "種別");
+        assert_eq!(caption_body(&h, 0).text.to_string_lossy(), "種別");
+        h.state_mut().doc.undo();
+        assert_eq!(caption_body(&h, 0).field.to_string_lossy(), "工種");
+        assert_eq!(caption_body(&h, 0).text.to_string_lossy(), "工種");
+
+        // (2) text が空、または別の既知項目名の場合も連動する
+        for initial_text in ["", "細別"] {
+            let mut h = harness(vec![caption(initial_text, "工種", false, 0.2)], &[0]);
+            h.get_by_label("対応する項目").click();
+            h.run();
+            h.get_by_label("種別").click();
+            h.run();
+            assert_eq!(caption_body(&h, 0).field.to_string_lossy(), "種別");
+            assert_eq!(caption_body(&h, 0).text.to_string_lossy(), "種別");
+        }
+
+        // (3) 「（なし）」を選んだときは表示文字を消さない
+        let mut h = harness(vec![caption("工種", "工種", false, 0.2)], &[0]);
+        h.get_by_label("対応する項目").click();
+        h.run();
+        h.get_by_label("（なし）").click();
+        h.run();
+        assert_eq!(caption_body(&h, 0).field.to_string_lossy(), "");
+        assert_eq!(caption_body(&h, 0).text.to_string_lossy(), "工種");
+    }
+
+    #[test]
+    fn caption_field_change_protects_custom_text_and_offers_manual_sync() {
+        let mut h = harness(vec![caption("カスタム見出し", "工種", false, 0.2)], &[0]);
+        h.get_by_label("対応する項目").click();
+        h.run();
+        h.get_by_label("種別").click();
+        h.run();
+
+        assert_eq!(caption_body(&h, 0).field.to_string_lossy(), "種別");
+        assert_eq!(caption_body(&h, 0).text.to_string_lossy(), "カスタム見出し");
+
+        // 手動で合わせるボタンが表示され、押すと一致して消える
+        h.get_by_label("項目名を表示する文字にする").click();
+        h.run();
+        assert_eq!(caption_body(&h, 0).text.to_string_lossy(), "種別");
+        assert!(h.query_by_label("項目名を表示する文字にする").is_none());
+    }
+
+    #[test]
+    fn value_caption_field_change_does_not_overwrite_text() {
+        let mut h = harness(vec![caption("保持文字", "工種", true, 0.2)], &[0]);
+        h.get_by_label("表示する項目").click();
+        h.run();
+        h.get_by_label("種別").click();
+        h.run();
+
+        assert_eq!(caption_body(&h, 0).field.to_string_lossy(), "種別");
+        assert_eq!(caption_body(&h, 0).text.to_string_lossy(), "保持文字");
     }
 }
