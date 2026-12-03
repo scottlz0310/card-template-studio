@@ -239,7 +239,7 @@ pub(super) fn draft_label(d: &tpl::DraftBody) -> String {
 }
 
 /// 参考図の枠（本体のテンプレートのプレビューと同じく、灰色の下地に「参考図 n枚目」）
-fn draw_draft(p: &egui::Painter, r: Rect, d: &tpl::DraftBody) {
+pub(super) fn draw_draft(p: &egui::Painter, r: Rect, d: &tpl::DraftBody) {
     p.rect(
         r,
         0.0,
@@ -248,7 +248,8 @@ fn draw_draft(p: &egui::Painter, r: Rect, d: &tpl::DraftBody) {
         StrokeKind::Inside,
     );
     if r.width() >= 24.0 && r.height() >= 12.0 {
-        p.text(
+        // 細い枠でも、文字を枠の外（隣の部品の上）へはみ出させない
+        p.with_clip_rect(r.intersect(p.clip_rect())).text(
             r.center(),
             Align2::CENTER_CENTER,
             draft_label(d),

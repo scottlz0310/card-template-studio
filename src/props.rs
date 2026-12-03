@@ -274,7 +274,7 @@ fn object_props(ui: &mut egui::Ui, doc: &mut Document, i: usize, focus_text: &mu
 fn draft_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
     section(ui, "参考図");
     ui.label(
-        "アルバムで、この枠のあるカードに参考図を結び付けた写真を貼ると、その写真の参考図のうち、下で選んだ枚目が入ります。",
+        "アルバムで、この枠のあるカードに参考図を結び付けた写真を貼ると、参考図が入ります。下の枚目は、本体のプレビューに「参考図 n枚目」と表示される値です（写真に複数の参考図を結び付けたとき、どの図が入るかは本体で未確認です）。",
     );
     edit(
         doc,

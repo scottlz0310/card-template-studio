@@ -741,6 +741,7 @@ fn rendering_covers_every_object_kind() {
         Object::new(Body::Caption(filled), [2.1, 0.1, 4.0, 0.4]),
         Object::new(Body::Caption(value), [4.1, 0.1, 5.0, 2.0]),
         locked([5.1, 0.1, 6.0, 1.0]),
+        Object::new(Body::Draft(tpl::DraftBody::default()), [0.1, 2.1, 2.0, 3.5]),
     ];
     let mut rig = Rig::new(objects);
     for sample in [false, true] {
@@ -777,6 +778,37 @@ fn picture_frames_draw_every_shape_and_border() {
     let mut rig = Rig::new(objects);
     rig.frame();
     assert_eq!(rig.doc.template.objects.len(), 12);
+}
+
+#[test]
+fn draft_label_is_clipped_to_its_frame() {
+    // 文字より細い枠でも、ラベルは枠の外（隣の部品の上）へはみ出さない
+    let frame = egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(30.0, 200.0));
+    let ctx = egui::Context::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let p = ui.ctx().layer_painter(egui::LayerId::background());
+        super::draw::draw_draft(&p, frame, &tpl::DraftBody::default());
+    });
+    // 描画先（GPU）が無いので、フォントのテクスチャ更新は捨てる
+    out.textures_delta.clear();
+    let texts: Vec<_> = out
+        .shapes
+        .iter()
+        .filter(|c| matches!(c.shape, egui::Shape::Text(_)))
+        .collect();
+    assert_eq!(texts.len(), 1);
+    assert!(
+        frame.contains_rect(texts[0].clip_rect),
+        "{:?}",
+        texts[0].clip_rect
+    );
+    let egui::Shape::Text(t) = &texts[0].shape else {
+        unreachable!()
+    };
+    assert!(
+        t.galley.rect.width() > frame.width(),
+        "はみ出す長さの文字で確かめる"
+    );
 }
 
 #[test]
