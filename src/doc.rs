@@ -521,6 +521,12 @@ impl Document {
         self.push_caption(text, field, is_value, rect)
     }
 
+    /// 参考図の枠を追加する（本体が写真に結び付けた参考図を書き出すときと同じ既定値）
+    pub fn add_draft(&mut self, rect: [f64; 4]) -> usize {
+        self.checkpoint(None);
+        self.push(Object::new(Body::Draft(tpl::DraftBody::default()), rect))
+    }
+
     pub fn add_cm_value(&mut self, rect: [f64; 4]) -> usize {
         self.checkpoint(None);
         let obj = Object::new(Body::CmValue(tpl::CmValueBody::default()), rect);

@@ -779,3 +779,28 @@ fn gen_cm_reject_experiment() {
         println!("{}", write_template(&out, "TEMP1x1_V", name, &t).display());
     }
 }
+
+/// 参考図（#100）: このアプリで置いた参考図の枠を、本体が読めて「参考図 n枚目」と描くかを確かめる。
+/// 見本のカード（写真枠＋項目）に 1 つ、2 つ置いた TPL を `CARD_TPL_EXPERIMENT_OUT/TEMP1x3_V` に書く
+#[test]
+#[ignore = "CARD_TPL_EXPERIMENT_OUT が要る。調査用の手動実行"]
+fn gen_draft_experiment() {
+    let out = PathBuf::from(
+        std::env::var("CARD_TPL_EXPERIMENT_OUT").expect("CARD_TPL_EXPERIMENT_OUT が未設定"),
+    );
+    for (name, rects) in [
+        ("E2E_draft_app1", vec![[0.1, 0.1, 2.6, 1.1]]),
+        (
+            "E2E_draft_app2",
+            vec![[0.1, 0.1, 2.6, 1.1], [0.1, 1.2, 2.6, 2.2]],
+        ),
+    ] {
+        let mut doc =
+            crate::doc::Document::new(crate::doc::starter_template(Header::default()), name, None);
+        for r in rects {
+            doc.add_draft(r);
+        }
+        let p = write_template(&out, "TEMP1x3_V", name, &doc.template);
+        println!("{}", p.display());
+    }
+}

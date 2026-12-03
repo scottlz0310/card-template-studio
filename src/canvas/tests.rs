@@ -1042,3 +1042,37 @@ fn place_cm_value_tool_uses_default_colors_and_roundtrips() {
     let parsed = Template::parse(&bytes).expect("roundtrip new CmValue");
     assert_eq!(parsed.objects[0], doc.template.objects[0]);
 }
+
+#[test]
+fn place_draft_tool_adds_a_draft_frame_that_roundtrips() {
+    let mut doc = Document::new(Template::default(), "draft-place", None);
+    let table = TableSpec::default();
+    // クリックなら既定の大きさ（写真枠と同じ 80 × 60 mm）
+    place(&mut doc, Tool::Draft, (0.5, 0.5), (0.5, 0.5), &table);
+    // ドラッグなら、その範囲
+    place(&mut doc, Tool::Draft, (1.0, 3.0), (3.0, 4.0), &table);
+    assert_eq!(doc.template.objects.len(), 2);
+    let first = &doc.template.objects[0];
+    assert_eq!(first.kind, tpl::KIND_DRAFT);
+    assert_eq!(first.tag_version, 1);
+    assert!(!first.is_passthrough());
+    assert_eq!(first.body, Body::Draft(tpl::DraftBody::default()));
+    let mm = |v: f64| v / tpl::MM_PER_INCH;
+    assert!((first.rect[2] - first.rect[0] - mm(80.0)).abs() < 1e-9);
+    assert!((first.rect[3] - first.rect[1] - mm(60.0)).abs() < 1e-9);
+    assert_eq!(doc.template.objects[1].rect, [1.0, 3.0, 3.0, 4.0]);
+    assert_eq!(doc.selection, [1].into());
+    let second = tpl::DraftBody {
+        index: 1,
+        ..tpl::DraftBody::default()
+    };
+    assert_eq!(super::draw::draft_label(&second), "参考図 2枚目");
+
+    let bytes = doc.template.to_bytes();
+    let parsed = Template::parse(&bytes).expect("roundtrip new draft");
+    assert_eq!(parsed.objects, doc.template.objects);
+
+    // 置いた 1 つは「元に戻す」1 回で消える
+    doc.undo();
+    assert_eq!(doc.template.objects.len(), 1);
+}

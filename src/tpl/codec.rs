@@ -1,6 +1,6 @@
 //! オブジェクトの読み書き（本体の並びごと）。
 
-use super::body::{Body, CaptionBody, CmValueBody, PictureBody};
+use super::body::{Body, CaptionBody, CmValueBody, DraftBody, PictureBody};
 use super::error::{ParseError, Result};
 use super::io::{Reader, Writer};
 use super::object::Object;
@@ -27,8 +27,9 @@ pub(super) fn read_object(r: &mut Reader) -> Result<Object> {
         KIND_PICTURE => Body::Picture(read_picture(r, tag_version)?),
         KIND_CAPTION => Body::Caption(read_caption(r, tag_version)?),
         KIND_CM_VALUE => Body::CmValue(read_cm_value(r, tag_version)?),
-        KIND_DRAW_OBJECT | KIND_DRAFT | KIND_RECT | KIND_PATTERN | KIND_POLY => {
-            // 長さを知るためだけに本体の並び（0x426840 / 0x41d320 / 0x421640 / 0x421870 / 0x421b00）を辿る
+        KIND_DRAFT => Body::Draft(read_draft(r)?),
+        KIND_DRAW_OBJECT | KIND_RECT | KIND_PATTERN | KIND_POLY => {
+            // 長さを知るためだけに本体の並び（0x426840 / 0x421640 / 0x421870 / 0x421b00）を辿る
             let body_start = r.pos;
             skip_passthrough_body(r, kind)?;
             Body::Passthrough(r.data[body_start..r.pos].to_vec())
@@ -67,6 +68,7 @@ pub(super) fn write_object(w: &mut Writer, o: &Object) {
         Body::Picture(p) => write_picture(w, p),
         Body::Caption(c) => write_caption(w, c),
         Body::CmValue(c) => write_cm_value(w, c),
+        Body::Draft(d) => write_draft(w, d),
         Body::Passthrough(raw) => w.bytes(raw),
     }
     if o.tag_version >= 3 {
@@ -117,6 +119,40 @@ fn write_picture(w: &mut Writer, p: &PictureBody) {
     if let Some(v) = p.ec {
         w.u32(v);
     }
+}
+
+fn read_draft(r: &mut Reader) -> Result<DraftBody> {
+    Ok(DraftBody {
+        head: r.array()?,
+        u0: r.u32()?,
+        u1: r.u32()?,
+        s0: r.cstring()?,
+        s1: r.cstring()?,
+        u2: r.u32()?,
+        u3: r.u32()?,
+        image_w: r.u32()?,
+        image_h: r.u32()?,
+        s2: r.cstring()?,
+        index: r.u32()?,
+        s3: r.cstring()?,
+        u5: r.u32()?,
+    })
+}
+
+fn write_draft(w: &mut Writer, d: &DraftBody) {
+    w.bytes(&d.head);
+    w.u32(d.u0);
+    w.u32(d.u1);
+    w.cstring(&d.s0);
+    w.cstring(&d.s1);
+    w.u32(d.u2);
+    w.u32(d.u3);
+    w.u32(d.image_w);
+    w.u32(d.image_h);
+    w.cstring(&d.s2);
+    w.u32(d.index);
+    w.cstring(&d.s3);
+    w.u32(d.u5);
 }
 
 fn read_caption(r: &mut Reader, tag_version: u8) -> Result<CaptionBody> {

@@ -1,7 +1,7 @@
 //! 描画（カード・部品・定規）。
 
 use super::view::{View, Xf};
-use super::{ACCENT, PHOTO_EDGE, PHOTO_FILL, RULER};
+use super::{ACCENT, DRAFT_EDGE, DRAFT_FILL, PHOTO_EDGE, PHOTO_FILL, RULER};
 use crate::layout::CardFrame;
 use crate::tpl::{self, Body, MM_PER_INCH, Object, ShapeKind, fmt_off, read_fmt, read_fmt_u16};
 use egui::{
@@ -228,7 +228,33 @@ pub(super) fn draw_object(
             );
         }
         Body::CmValue(c) => draw_cm_value(p, xf, c, r),
+        Body::Draft(d) => draw_draft(p, r, d),
         Body::Passthrough(_) => draw_passthrough(p, xf, o, r),
+    }
+}
+
+/// 参考図の表示文字。本体のテンプレートのプレビューと同じ書き方
+pub(super) fn draft_label(d: &tpl::DraftBody) -> String {
+    format!("参考図 {}枚目", d.index as u64 + 1)
+}
+
+/// 参考図の枠（本体のテンプレートのプレビューと同じく、灰色の下地に「参考図 n枚目」）
+fn draw_draft(p: &egui::Painter, r: Rect, d: &tpl::DraftBody) {
+    p.rect(
+        r,
+        0.0,
+        DRAFT_FILL,
+        Stroke::new(1.0, DRAFT_EDGE),
+        StrokeKind::Inside,
+    );
+    if r.width() >= 24.0 && r.height() >= 12.0 {
+        p.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            draft_label(d),
+            FontId::proportional((r.height() * 0.16).clamp(9.0, 28.0)),
+            Color32::BLACK,
+        );
     }
 }
 

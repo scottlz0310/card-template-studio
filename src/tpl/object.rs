@@ -29,6 +29,8 @@ impl Object {
             Body::Picture(_) => (KIND_PICTURE, 1),
             Body::Caption(_) => (KIND_CAPTION, 2),
             Body::CmValue(c) => (KIND_CM_VALUE, if c.ext.is_some() { 2 } else { 1 }),
+            // 本体が書いた参考図は 'OBJ1'（実機 2026-12-04）
+            Body::Draft(_) => (KIND_DRAFT, 1),
             Body::Passthrough(_) => unreachable!("透過保持のオブジェクトは読み込みでしか作らない"),
         };
         Self {
@@ -73,8 +75,8 @@ impl Object {
                 }
             }
             (Body::CmValue(_), _) => "施工管理値",
+            (Body::Draft(_), _) => "参考図",
             (Body::Passthrough(_), KIND_DRAW_OBJECT) => "部品",
-            (Body::Passthrough(_), KIND_DRAFT) => "参考図",
             (Body::Passthrough(_), _) => {
                 self.shape_view().map(|s| s.shape.label()).unwrap_or("図形")
             }
