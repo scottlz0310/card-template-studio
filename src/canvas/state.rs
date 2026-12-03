@@ -52,6 +52,21 @@ pub struct CanvasState {
     pub table: TableSpec,
 }
 
+impl CanvasState {
+    #[cfg(test)]
+    pub fn is_column_divider_drag(&self) -> bool {
+        matches!(self.drag, Some(Drag::ColumnDivider { .. }))
+    }
+
+    /// 部品の削除・並べ替え・Undo 等で添字が変わり得る前に、進行中のドラッグを終了する
+    pub fn cancel_drag(&mut self) {
+        self.drag = None;
+        self.guides_x.clear();
+        self.guides_y.clear();
+        self.status = None;
+    }
+}
+
 pub enum CanvasAction {
     None,
     ContextDuplicate,

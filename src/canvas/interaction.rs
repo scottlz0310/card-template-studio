@@ -142,36 +142,45 @@ fn handle_under(doc: &Document, p: Pt, tol: f64) -> Option<Target> {
     None
 }
 
-/// 表組（左右に接する文字項目ペア）の列境界にポインタがあるか調べる
+/// 表組（左右に接する「項目名＋項目値」ペア）の列境界にポインタがあるか調べる
 fn column_divider_under(doc: &Document, p: Pt, tol: f64) -> Option<ColumnDividerHit> {
     let sel = doc.selected_editable();
     let multi_mode = sel.len() >= 2;
-    let pool: Vec<(usize, [f64; 4])> = if multi_mode {
+    let pool: Vec<(usize, [f64; 4], bool)> = if multi_mode {
         sel.into_iter()
-            .filter(|&i| matches!(doc.template.objects[i].body, Body::Caption(_)))
-            .map(|i| (i, doc.template.objects[i].normalized()))
+            .filter_map(|i| match &doc.template.objects[i].body {
+                Body::Caption(c) => {
+                    Some((i, doc.template.objects[i].normalized(), c.is_value_cell()))
+                }
+                _ => None,
+            })
             .collect()
     } else {
         doc.template
             .objects
             .iter()
             .enumerate()
-            .filter(|(_, o)| matches!(o.body, Body::Caption(_)))
-            .map(|(i, o)| (i, o.normalized()))
+            .filter_map(|(i, o)| match &o.body {
+                Body::Caption(c) => Some((i, o.normalized(), c.is_value_cell())),
+                _ => None,
+            })
             .collect()
     };
     if pool.len() < 2 {
         return None;
     }
 
-    // 同じ行で左右に接するペア（隙間 1 mm 以下）を列挙
+    // 同じ行で左右に接する「項目名（左）＋項目値（右）」のペア（隙間 1 mm 以下）を列挙
     let gap_tol = 1.0 / MM_PER_INCH;
     let mut all_pairs: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
-    for &(li, lr) in &pool {
+    for &(li, lr, l_is_val) in &pool {
+        if l_is_val {
+            continue;
+        }
         let lc = (lr[1] + lr[3]) / 2.0;
         let mut best: Option<(usize, f64, f64, f64, f64)> = None;
-        for &(ri, rr) in &pool {
-            if ri == li {
+        for &(ri, rr, r_is_val) in &pool {
+            if ri == li || !r_is_val {
                 continue;
             }
             let rc = (rr[1] + rr[3]) / 2.0;
@@ -505,11 +514,13 @@ pub(super) fn drag(doc: &mut Document, d: &mut Drag, px: (f32, f32), p: Pt, env:
             let scale_x = if ow > 1e-9 { (nb[2] - nb[0]) / ow } else { 1.0 };
             let scale_y = if oh > 1e-9 { (nb[3] - nb[1]) / oh } else { 1.0 };
             for &(k, r) in origin.iter() {
-                let l = nb[0] + (r[0] - orig_bounds[0]) * scale_x;
-                let t = nb[1] + (r[1] - orig_bounds[1]) * scale_y;
-                let rr = nb[0] + (r[2] - orig_bounds[0]) * scale_x;
-                let b = nb[1] + (r[3] - orig_bounds[1]) * scale_y;
-                doc.template.objects[k].rect = [l, t, rr, b];
+                if let Some(obj) = doc.template.objects.get_mut(k) {
+                    let l = nb[0] + (r[0] - orig_bounds[0]) * scale_x;
+                    let t = nb[1] + (r[1] - orig_bounds[1]) * scale_y;
+                    let rr = nb[0] + (r[2] - orig_bounds[0]) * scale_x;
+                    let b = nb[1] + (r[3] - orig_bounds[1]) * scale_y;
+                    obj.rect = [l, t, rr, b];
+                }
             }
             fx.status = Some(format!(
                 "幅 {:.1} mm × 高さ {:.1} mm",
@@ -536,6 +547,9 @@ pub(super) fn drag(doc: &mut Document, d: &mut Drag, px: (f32, f32), p: Pt, env:
             }
             let x = x.clamp(*min_x, *max_x);
             for &(l, r) in pairs.iter() {
+                if l >= doc.template.objects.len() || r >= doc.template.objects.len() {
+                    continue;
+                }
                 let mut lr = doc.template.objects[l].normalized();
                 let mut rr = doc.template.objects[r].normalized();
                 lr[2] = x;
@@ -1430,17 +1444,23 @@ mod tests {
     fn column_divider_drag_moves_contiguous_table_rows_and_clamps() {
         let frame = card_frame(&Template::default());
         let env = env_with(&frame, NO_MODS);
-        let cap =
-            |r: [f64; 4]| Object::new(Body::Caption(CaptionBody::new("x", "工種", false, 12)), r);
+        let label = |r: [f64; 4]| {
+            Object::new(
+                Body::Caption(CaptionBody::new("工種", "工種", false, 12)),
+                r,
+            )
+        };
+        let value =
+            |r: [f64; 4]| Object::new(Body::Caption(CaptionBody::new("", "工種", true, 12)), r);
         let objs = vec![
             // 上の表組（2 行連続、境界 x = 2.0）
-            cap([1.0, 1.0, 2.0, 1.5]),
-            cap([2.0, 1.0, 4.0, 1.5]),
-            cap([1.0, 1.5, 2.0, 2.0]),
-            cap([2.0, 1.5, 4.0, 2.0]),
+            label([1.0, 1.0, 2.0, 1.5]),
+            value([2.0, 1.0, 4.0, 1.5]),
+            label([1.0, 1.5, 2.0, 2.0]),
+            value([2.0, 1.5, 4.0, 2.0]),
             // 離れた下の別表組（同じ境界 x = 2.0、行間 > 2 mm）
-            cap([1.0, 3.0, 2.0, 3.5]),
-            cap([2.0, 3.0, 4.0, 3.5]),
+            label([1.0, 3.0, 2.0, 3.5]),
+            value([2.0, 3.0, 4.0, 3.5]),
         ];
         let mut doc = doc_of(objs);
 
@@ -1476,5 +1496,28 @@ mod tests {
         doc.undo();
         assert!((doc.template.objects[0].rect[2] - 2.0).abs() < 1e-9);
         assert!((doc.template.objects[2].rect[2] - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn adjacent_fixed_labels_are_not_treated_as_column_divider() {
+        let frame = card_frame(&Template::default());
+        let env = env_with(&frame, NO_MODS);
+        let fixed =
+            |r: [f64; 4]| Object::new(Body::Caption(CaptionBody::new("見出し", "", false, 12)), r);
+        let mut doc = doc_of(vec![
+            fixed([1.0, 1.0, 2.0, 1.5]),
+            fixed([2.0, 1.0, 4.0, 1.5]),
+        ]);
+
+        // 未選択で継ぎ目をドラッグしても列境界にならず通常の移動になる
+        let d = press(&mut doc, Tool::Select, (2.0, 1.25), &env).drag;
+        assert!(matches!(d, Some(Drag::Move { .. })));
+
+        // 複数選択でも固定文字同士の継ぎ目は列境界にならない
+        doc.selection = [0, 1].into();
+        assert!(!matches!(
+            locate(&doc, (2.0, 1.25), &env),
+            Target::ColumnDivider(_)
+        ));
     }
 }
