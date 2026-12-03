@@ -466,13 +466,13 @@ fn window_title_follows_document_state() {
     let mut h = harness();
     assert_eq!(
         app(&mut h).last_title,
-        "新規テンプレート - カードテンプレート工房"
+        format!("新規テンプレート - {}", app_title())
     );
     app(&mut h).doc.checkpoint(None);
     h.step();
     assert_eq!(
         app(&mut h).last_title,
-        "新規テンプレート * - カードテンプレート工房"
+        format!("新規テンプレート * - {}", app_title())
     );
 }
 
@@ -785,6 +785,20 @@ fn help_menu_shows_usage() {
     open_menu(&mut h, "ヘルプ", "使い方");
     assert_eq!(modal_title(&h).as_deref(), Some("使い方"));
     h.get_by_label_contains("本体との受け渡し");
+}
+
+#[test]
+fn help_menu_shows_about() {
+    let mut h = harness();
+    open_menu(&mut h, "ヘルプ", "バージョン情報…");
+    assert!(matches!(h.state().modal, Some(Modal::About)));
+    h.get_by_label_contains(APP_NAME);
+    h.get_by_label_contains(&format!("v{APP_VERSION}"));
+    h.get_by_label_contains(env!("CARGO_PKG_LICENSE"));
+    h.get_by_label_contains(env!("CARGO_PKG_REPOSITORY"));
+    h.get_by_label("閉じる").click();
+    h.run();
+    assert!(h.state().modal.is_none());
 }
 
 #[test]
