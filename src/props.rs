@@ -366,20 +366,92 @@ fn cm_value_layout_selector(ui: &mut egui::Ui, current: &mut Option<tpl::CmValue
     });
 }
 
+/// 文字サイズ（`－` / `DragValue` / `＋` / 定番サイズドロップダウン）の共通 UI。
+/// 返り値は `(サイズが変わったか, 定番サイズを明示選択したか)`。
+fn font_size_controls(
+    ui: &mut egui::Ui,
+    id_salt: (&'static str, usize),
+    f: &mut Fmt,
+) -> (bool, bool) {
+    let mut size_changed = false;
+    let mut explicit_size_set = false;
+    ui.horizontal(|ui| {
+        let size_label = ui.label("大きさ");
+        let mut size = f.u16(fmt_off::SIZE);
+        let can_dec = size > FONT_SIZE_MIN;
+        let dec = ui
+            .add_enabled(can_dec, egui::Button::new("－"))
+            .on_hover_text("文字サイズを小さくする（-1 pt）");
+        if dec.clicked() {
+            size = size.saturating_sub(1).max(FONT_SIZE_MIN);
+            size_changed = true;
+        }
+        dec.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, can_dec, "文字サイズを小さくする")
+        });
+        if ui
+            .add(
+                egui::DragValue::new(&mut size)
+                    .range(FONT_SIZE_MIN..=FONT_SIZE_MAX)
+                    .clamp_existing_to_range(false)
+                    .suffix(" pt"),
+            )
+            .labelled_by(size_label.id)
+            .changed()
+        {
+            size_changed = true;
+        }
+        let can_inc = size < FONT_SIZE_MAX;
+        let inc = ui
+            .add_enabled(can_inc, egui::Button::new("＋"))
+            .on_hover_text("文字サイズを大きくする（+1 pt）");
+        if inc.clicked() {
+            size = size.saturating_add(1).min(FONT_SIZE_MAX);
+            size_changed = true;
+        }
+        inc.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, can_inc, "文字サイズを大きくする")
+        });
+        egui::ComboBox::from_id_salt(id_salt)
+            .width(56.0)
+            .selected_text("定番")
+            .show_ui(ui, |ui| {
+                for &pt in FONT_SIZE_PRESETS {
+                    if ui
+                        .selectable_label(size == pt, format!("{pt} pt"))
+                        .clicked()
+                    {
+                        size = pt;
+                        size_changed = true;
+                        explicit_size_set = true;
+                    }
+                }
+            })
+            .response
+            .widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "定番の文字サイズ")
+            });
+        if size_changed {
+            f.set_u16(fmt_off::SIZE, size);
+        }
+    });
+    (size_changed, explicit_size_set)
+}
+
 fn cm_value_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
     section(ui, "施工管理値");
-    ui.label("施工管理値の表です。表示形式を切り替えられます。");
+    ui.label("施工管理値の表です。表示形式や色・枠線などを設定できます。");
     let raw_layout = cm_value_ref(doc, i).layout;
-    let before = cm_value_ref(doc, i).layout_kind();
-    let mut chosen = before;
-    cm_value_layout_selector(ui, &mut chosen);
-    if chosen != before
-        && let Some(next) = chosen
+    let before_layout = cm_value_ref(doc, i).layout_kind();
+    let mut chosen_layout = before_layout;
+    cm_value_layout_selector(ui, &mut chosen_layout);
+    if chosen_layout != before_layout
+        && let Some(next) = chosen_layout
     {
         doc.checkpoint(Some(&format!("cm-layout-{i}")));
         cm_value_mut(doc, i).set_layout_kind(next);
     }
-    if before.is_none() {
+    if before_layout.is_none() {
         ui.label(
             RichText::new(format!(
                 "現在のファイル値: {raw_layout}（未知の値。変更しない限り保持します）"
@@ -388,13 +460,206 @@ fn cm_value_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
             .weak(),
         );
     }
-    ui.label(
-        RichText::new("「横に並べる」「縦に並べる」では、本体側で枠に収まるよう文字サイズが自動調整されることがあります。")
+
+    edit(
+        doc,
+        &format!("cm-count-{i}"),
+        |d| cm_value_ref(d, i).count,
+        |d, v| cm_value_mut(d, i).count = v,
+        |v| {
+            ui.horizontal(|ui| {
+                let lbl = ui.label("表示個数");
+                ui.add(
+                    egui::DragValue::new(v)
+                        .range(1..=5)
+                        .clamp_existing_to_range(false)
+                        .suffix(" 項目"),
+                )
+                .labelled_by(lbl.id);
+            });
+        },
+    );
+
+    let raw_name_style = cm_value_ref(doc, i).name_style;
+    let before_name_style = cm_value_ref(doc, i).name_style_kind();
+    let mut chosen_name_style = before_name_style;
+    ui.label("項目名表示");
+    ui.horizontal_wrapped(|ui| {
+        for style in tpl::CmValueNameStyle::ALL {
+            ui.selectable_value(&mut chosen_name_style, Some(style), style.label());
+        }
+    });
+    if chosen_name_style != before_name_style
+        && let Some(next) = chosen_name_style
+    {
+        doc.checkpoint(Some(&format!("cm-name-style-{i}")));
+        cm_value_mut(doc, i).set_name_style_kind(next);
+    }
+    if before_name_style.is_none() {
+        ui.label(
+            RichText::new(format!(
+                "現在の項目名表示値: {raw_name_style}（未知の値。変更しない限り保持します）"
+            ))
             .small()
             .weak(),
+        );
+    }
+
+    section(ui, "色");
+    edit(
+        doc,
+        &format!("cm-colors-{i}"),
+        |d| {
+            let c = cm_value_ref(d, i);
+            (
+                c.design_color,
+                c.actual_color,
+                tpl::read_fmt_u32(&c.fmt, fmt_off::TEXT_COLOR),
+                c.fmt[fmt_off::FILL] != 0,
+                tpl::read_fmt_u32(&c.fmt, fmt_off::BG_COLOR),
+            )
+        },
+        |d, (design, actual, text_col, fill, bg)| {
+            let c = cm_value_mut(d, i);
+            c.design_color = design;
+            c.actual_color = actual;
+            let mut f = Fmt(&mut c.fmt);
+            f.set_u32(fmt_off::TEXT_COLOR, text_col);
+            f.set_flag(fmt_off::FILL, fill);
+            f.set_u32(fmt_off::BG_COLOR, bg);
+        },
+        |(design, actual, text_col, fill, bg)| {
+            ui.horizontal(|ui| {
+                ui.label("設計値");
+                color_button(ui, design);
+                ui.separator();
+                ui.label("実測値");
+                color_button(ui, actual);
+            });
+            ui.horizontal(|ui| {
+                ui.label("項目名");
+                color_button(ui, text_col);
+                ui.separator();
+                ui.checkbox(fill, "背景色");
+                if color_button(ui, bg) {
+                    *fill = true;
+                }
+            });
+        },
     );
+
+    section(ui, "文字の書式");
+    edit(
+        doc,
+        &format!("cm-font-{i}"),
+        |d| {
+            let c = cm_value_ref(d, i);
+            (tpl::fixed_to_string(&c.face), c.fmt)
+        },
+        |d, (face, fmt)| {
+            let c = cm_value_mut(d, i);
+            if face != tpl::fixed_to_string(&c.face) {
+                c.face = tpl::string_to_fixed(&face);
+            }
+            c.fmt = fmt;
+        },
+        |(face, fmt)| {
+            let mut f = Fmt(fmt);
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt(("cm-face", i))
+                    .width(180.0)
+                    .selected_text(face.clone())
+                    .show_ui(ui, |ui| {
+                        for name in FACES {
+                            ui.selectable_value(face, (*name).to_string(), *name);
+                        }
+                    })
+                    .response
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "書体"));
+            });
+            font_size_controls(ui, ("cm-font-size-preset", i), &mut f);
+            ui.horizontal(|ui| {
+                let mut bold = f.u32(fmt_off::WEIGHT) as i32 > 400;
+                if ui
+                    .toggle_value(&mut bold, RichText::new(" B ").strong())
+                    .on_hover_text("太字")
+                    .changed()
+                {
+                    f.set_u32(fmt_off::WEIGHT, if bold { 700 } else { 400 });
+                }
+                let mut italic = f.flag(fmt_off::ITALIC);
+                if ui
+                    .toggle_value(&mut italic, RichText::new(" I ").italics())
+                    .on_hover_text("斜体")
+                    .changed()
+                {
+                    f.set_flag(fmt_off::ITALIC, italic);
+                }
+            });
+        },
+    );
+
+    section(ui, "枠線");
+    edit(
+        doc,
+        &format!("cm-border-{i}"),
+        |d| {
+            let c = cm_value_ref(d, i);
+            (c.has_border != 0, c.border_color, c.border_weight)
+        },
+        |d, (has_border, border_color, border_weight)| {
+            let c = cm_value_mut(d, i);
+            c.has_border = has_border as u32;
+            c.border_color = border_color;
+            c.border_weight = border_weight;
+        },
+        |(has_border, border_color, border_weight)| {
+            ui.checkbox(has_border, "枠を付ける");
+            if *has_border {
+                ui.horizontal(|ui| {
+                    ui.label("色");
+                    color_button(ui, border_color);
+                    ui.label("太さ");
+                    for (w, t) in [(0u32, "細"), (1, "中"), (2, "太")] {
+                        ui.selectable_value(border_weight, w, t);
+                    }
+                });
+            }
+        },
+    );
+
+    section(ui, "拡張設定");
+    edit(
+        doc,
+        &format!("cm-ext-{i}"),
+        |d| {
+            let c = cm_value_ref(d, i);
+            (c.show_diff(), c.align_center())
+        },
+        |d, (show_diff, align_center)| {
+            let c = cm_value_mut(d, i);
+            let prev_show_diff = c.show_diff();
+            let prev_align_center = c.align_center();
+            if show_diff != prev_show_diff {
+                c.set_show_diff(show_diff);
+            }
+            if align_center != prev_align_center {
+                c.set_align_center(align_center);
+            }
+            d.template.objects[i].tag_version = d.template.objects[i].tag_version.max(2);
+        },
+        |(show_diff, align_center)| {
+            ui.checkbox(show_diff, "差を表示する");
+            ui.horizontal(|ui| {
+                ui.label("項目文字揃え");
+                ui.selectable_value(align_center, false, "左");
+                ui.selectable_value(align_center, true, "中央");
+            });
+        },
+    );
+
     ui.label(
-        RichText::new("表示形式以外の設定は、元のファイルの値をそのまま保持します。")
+        RichText::new("「横に並べる」「縦に並べる」では、本体側で枠に収まるよう文字サイズが自動調整されることがあります。")
             .small()
             .weak(),
     );
@@ -523,6 +788,13 @@ fn caption_props(
         let f = caption_ref(doc, i).field.clone();
         caption_mut(doc, i).text = f;
     }
+    if caption_ref(doc, i).field.to_string_lossy() == "施工管理値" {
+        ui.label(
+            RichText::new("※表形式（横・縦）や設計・実測色の設定は、ツールバーの「施工管理値」部品を使ってください。")
+                .small()
+                .weak(),
+        );
+    }
     if pictures >= 2 {
         edit(
             doc,
@@ -611,7 +883,7 @@ fn font_props(ui: &mut egui::Ui, doc: &mut Document, idx: &[usize]) {
         (tpl::fixed_to_string(&c.face), c.fmt)
     };
     let (mut face, mut fmt) = before.clone();
-    let mut explicit_size_set = false;
+    let explicit_size_set;
     {
         let mut f = Fmt(&mut fmt);
         ui.horizontal(|ui| {
@@ -626,67 +898,8 @@ fn font_props(ui: &mut egui::Ui, doc: &mut Document, idx: &[usize]) {
                 .response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "書体"));
         });
-        ui.horizontal(|ui| {
-            let size_label = ui.label("大きさ");
-            let mut size = f.u16(fmt_off::SIZE);
-            let mut size_changed = false;
-            let can_dec = size > FONT_SIZE_MIN;
-            let dec = ui
-                .add_enabled(can_dec, egui::Button::new("－"))
-                .on_hover_text("文字サイズを小さくする（-1 pt）");
-            if dec.clicked() {
-                size = size.saturating_sub(1).max(FONT_SIZE_MIN);
-                size_changed = true;
-            }
-            dec.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, can_dec, "文字サイズを小さくする")
-            });
-            if ui
-                .add(
-                    egui::DragValue::new(&mut size)
-                        .range(FONT_SIZE_MIN..=FONT_SIZE_MAX)
-                        .clamp_existing_to_range(false)
-                        .suffix(" pt"),
-                )
-                .labelled_by(size_label.id)
-                .changed()
-            {
-                size_changed = true;
-            }
-            let can_inc = size < FONT_SIZE_MAX;
-            let inc = ui
-                .add_enabled(can_inc, egui::Button::new("＋"))
-                .on_hover_text("文字サイズを大きくする（+1 pt）");
-            if inc.clicked() {
-                size = size.saturating_add(1).min(FONT_SIZE_MAX);
-                size_changed = true;
-            }
-            inc.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, can_inc, "文字サイズを大きくする")
-            });
-            egui::ComboBox::from_id_salt(("font-size-preset", first))
-                .width(56.0)
-                .selected_text("定番")
-                .show_ui(ui, |ui| {
-                    for &pt in FONT_SIZE_PRESETS {
-                        if ui
-                            .selectable_label(size == pt, format!("{pt} pt"))
-                            .clicked()
-                        {
-                            size = pt;
-                            size_changed = true;
-                            explicit_size_set = true;
-                        }
-                    }
-                })
-                .response
-                .widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "定番の文字サイズ")
-                });
-            if size_changed {
-                f.set_u16(fmt_off::SIZE, size);
-            }
-        });
+        let (_, explicit) = font_size_controls(ui, ("font-size-preset", first), &mut f);
+        explicit_size_set = explicit;
         ui.horizontal(|ui| {
             let mut bold = f.u32(fmt_off::WEIGHT) as i32 > 400;
             if ui
@@ -2109,5 +2322,122 @@ mod tests {
 
         assert_eq!(caption_body(&h, 0).field.to_string_lossy(), "種別");
         assert_eq!(caption_body(&h, 0).text.to_string_lossy(), "保持文字");
+    }
+
+    #[test]
+    fn cm_value_detailed_props_edit_and_promote_obj1_to_obj2() {
+        // OBJ1（ext = None）の施工管理値を開く
+        let mut obj = cm_value_with(1, 0.2);
+        obj.tag_version = 1;
+        if let Body::CmValue(c) = &mut obj.body {
+            c.ext = None;
+        }
+        assert_eq!(obj.tag_version, 1);
+        let mut h = harness(vec![obj], &[0]);
+
+        // 項目名表示・枠線・書式・拡張設定を変更
+        h.get_by_label("記号のみ").click();
+        h.run();
+        assert_eq!(cm_value_body(&h, 0).name_style, 1);
+
+        h.get_by_label("太").click();
+        h.run();
+        assert_eq!(cm_value_body(&h, 0).border_weight, 2);
+
+        h.get_by_label("文字サイズを大きくする").click();
+        h.run();
+        assert_eq!(
+            tpl::read_fmt_u16(&cm_value_body(&h, 0).fmt, fmt_off::SIZE),
+            13
+        );
+
+        h.get_by_label("差を表示する").click();
+        h.run();
+        h.get_by_label("中央").click();
+        h.run();
+        assert_eq!(h.state().doc.template.objects[0].tag_version, 2);
+        assert!(cm_value_body(&h, 0).show_diff());
+        assert!(cm_value_body(&h, 0).align_center());
+
+        // バイナリ往復しても拡張設定が欠落しない
+        let bytes = h.state().doc.template.to_bytes();
+        let parsed = tpl::Template::parse(&bytes).expect("roundtrip promoted OBJ2");
+        assert_eq!(parsed.objects[0], h.state().doc.template.objects[0]);
+
+        // Undo で拡張設定変更前に戻る
+        h.state_mut().doc.undo();
+        assert_eq!(h.state().doc.template.objects[0].tag_version, 1);
+        assert!(cm_value_body(&h, 0).ext.is_none());
+    }
+
+    #[test]
+    fn cm_value_unknown_name_style_is_preserved_and_caption_shows_hint() {
+        let mut obj = cm_value_with(1, 0.2);
+        if let Body::CmValue(c) = &mut obj.body {
+            c.name_style = 99;
+        }
+        let h = harness(vec![obj], &[0]);
+        h.get_by_label_contains("現在の項目名表示値: 99");
+        assert_eq!(cm_value_body(&h, 0).name_style, 99);
+
+        // 文字項目で「施工管理値」を選んでいると案内が出る
+        let h_cap = harness(vec![caption("施工管理値", "施工管理値", false, 0.2)], &[0]);
+        h_cap.get_by_label_contains("ツールバーの「施工管理値」部品を使ってください");
+    }
+
+    #[test]
+    fn cm_value_partial_edits_preserve_unmodified_face_bytes_and_ext_values() {
+        // 1) face の NUL 以降に非ゼロバイトが残る TPL で文字サイズだけ変えても face 32B が一致する
+        let mut obj = cm_value_with(1, 0.2);
+        let expected_face = {
+            let Body::CmValue(c) = &mut obj.body else {
+                unreachable!()
+            };
+            c.face[28] = 0xab;
+            c.face[29] = 0xcd;
+            c.face
+        };
+        let mut h = harness(vec![obj], &[0]);
+        h.get_by_label("文字サイズを大きくする").click();
+        h.run();
+        let bytes = h.state().doc.template.to_bytes();
+        let parsed = tpl::Template::parse(&bytes).expect("roundtrip face");
+        let Body::CmValue(c_after) = &parsed.objects[0].body else {
+            unreachable!()
+        };
+        assert_eq!(c_after.face, expected_face);
+
+        // 2) OBJ2 ext = (0, 2, [row]) で「差を表示する」だけ変えても揃え生値 2 と row が保持される
+        let row = [0x5au8; 68];
+        let mut obj_diff = cm_value_with(1, 0.2);
+        obj_diff.tag_version = 2;
+        if let Body::CmValue(c) = &mut obj_diff.body {
+            c.ext = Some((0, 2, vec![row]));
+        }
+        let mut h_diff = harness(vec![obj_diff], &[0]);
+        h_diff.get_by_label("差を表示する").click();
+        h_diff.run();
+        let parsed_diff =
+            tpl::Template::parse(&h_diff.state().doc.template.to_bytes()).expect("roundtrip diff");
+        let Body::CmValue(c_diff) = &parsed_diff.objects[0].body else {
+            unreachable!()
+        };
+        assert_eq!(c_diff.ext, Some((1, 2, vec![row])));
+
+        // 3) OBJ2 ext = (2, 0, [row]) で「中央」だけ選んでも差表示生値 2 と row が保持される
+        let mut obj_align = cm_value_with(1, 0.2);
+        obj_align.tag_version = 2;
+        if let Body::CmValue(c) = &mut obj_align.body {
+            c.ext = Some((2, 0, vec![row]));
+        }
+        let mut h_align = harness(vec![obj_align], &[0]);
+        h_align.get_by_label("中央").click();
+        h_align.run();
+        let parsed_align = tpl::Template::parse(&h_align.state().doc.template.to_bytes())
+            .expect("roundtrip align");
+        let Body::CmValue(c_align) = &parsed_align.objects[0].body else {
+            unreachable!()
+        };
+        assert_eq!(c_align.ext, Some((2, 1, vec![row])));
     }
 }

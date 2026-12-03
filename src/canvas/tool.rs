@@ -12,6 +12,8 @@ pub enum Tool {
     Row,
     /// 表組（複数行）。項目と列の比率は `TableSpec`
     Table,
+    /// 施工管理値（種類 5, CCMValueObject）
+    CmValue,
 }
 
 /// 「表組の挿入」で決めた内容。項目を上から並べ、項目名の列は幅の `label_pct` %
@@ -46,6 +48,7 @@ impl Tool {
             Tool::Value => "項目値",
             Tool::Row => "項目の行（名＋値）",
             Tool::Table => "表組",
+            Tool::CmValue => "施工管理値",
         }
     }
     pub fn hint(self) -> &'static str {
@@ -60,6 +63,7 @@ impl Tool {
             Tool::Table => {
                 "ドラッグした範囲に、決めた項目の表組を等分して置きます（クリックなら既定の大きさ）"
             }
+            Tool::CmValue => "ドラッグして施工管理値の表（設計値・実測値など）を置きます",
         }
     }
 }
@@ -73,6 +77,7 @@ pub(super) fn default_size(tool: Tool, table: &TableSpec) -> (f64, f64) {
             mm(70.0),
             mm(TABLE_ROW_MM * table.fields.len().max(1) as f64),
         ),
+        Tool::CmValue => (mm(70.0), mm(20.0)),
         _ => (mm(25.0), mm(5.0)),
     }
 }
@@ -116,6 +121,9 @@ pub(super) fn place(
         }
         Tool::Table => {
             doc.add_field_table(&table.fields, r, table.label_pct as f64 / 100.0);
+        }
+        Tool::CmValue => {
+            doc.add_cm_value(r);
         }
         Tool::Select => {}
     }

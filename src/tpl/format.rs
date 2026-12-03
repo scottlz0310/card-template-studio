@@ -118,6 +118,10 @@ pub fn read_fmt_u16(f: &[u8; FMT_LEN], off: usize) -> u16 {
     u16::from_le_bytes([f[off], f[off + 1]])
 }
 
+pub fn read_fmt_u32(f: &[u8; FMT_LEN], off: usize) -> u32 {
+    u32::from_le_bytes([f[off], f[off + 1], f[off + 2], f[off + 3]])
+}
+
 pub fn colorref_rgb(c: u32) -> [u8; 3] {
     [
         (c & 0xff) as u8,

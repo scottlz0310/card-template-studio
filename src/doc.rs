@@ -449,6 +449,15 @@ impl Document {
         self.push_caption(text, field, is_value, rect)
     }
 
+    pub fn add_cm_value(&mut self, rect: [f64; 4]) -> usize {
+        self.checkpoint(None);
+        let obj = Object::new(Body::CmValue(tpl::CmValueBody::default()), rect);
+        self.template.objects.push(obj);
+        let idx = self.template.objects.len() - 1;
+        self.selection = [idx].into();
+        idx
+    }
+
     /// 「元に戻す」の段を積まずに文字項目を追加する（複数の部品を 1 段にまとめる呼び出し元が、先に 1 回だけ積む）
     fn push_caption(&mut self, text: &str, field: &str, is_value: bool, rect: [f64; 4]) -> usize {
         let template_caption = self.template.objects.iter().find_map(|o| match &o.body {
