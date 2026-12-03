@@ -1,7 +1,7 @@
 use super::*;
 use crate::settings::memory::MemoryStore;
 use crate::test_support::TempDir;
-use crate::tpl::{KIND_CAPTION, KIND_PICTURE};
+use crate::tpl::{Body, KIND_CAPTION, KIND_PICTURE};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -294,12 +294,82 @@ fn new_template_dialog_creates_starter_or_blank() {
 }
 
 #[test]
+fn new_template_dialog_creates_corrective_layout() {
+    let mut h = harness();
+    app(&mut h).run_pending(Pending::New);
+    h.run();
+    h.get_by_label_contains("是正前後写真").click();
+    h.run();
+    // 是正前に 1 行足し、是正後は分けて 1 行目を消す（是正前の 3 行から始まる）
+    h.get_by_label("是正前 行を追加").click();
+    h.run();
+    h.get_by_label("是正後も同じ項目にする").click();
+    h.run();
+    h.get_by_label("是正後 1 行目を削除").click();
+    h.run();
+    h.get_by_label("作成").click();
+    h.run();
+    let a = app(&mut h);
+    assert!(a.modal.is_none());
+    let sides: Vec<_> = a
+        .doc
+        .template
+        .objects
+        .iter()
+        .filter_map(|o| match &o.body {
+            Body::Caption(c) if c.is_value == 0 => Some((o.link, c.field.to_string_lossy())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sides,
+        [
+            (1, "(自由入力1)".to_string()),
+            (1, "(自由入力2)".to_string()),
+            (1, doc::next_row_field("(自由入力2)").to_string()),
+            (2, "(自由入力2)".to_string()),
+            (2, doc::next_row_field("(自由入力2)").to_string()),
+        ]
+    );
+    let pictures = a
+        .doc
+        .template
+        .objects
+        .iter()
+        .filter(|o| o.kind == KIND_PICTURE);
+    assert_eq!(pictures.count(), 2);
+}
+
+#[test]
+fn new_template_dialog_needs_a_corrective_item() {
+    let mut h = harness();
+    app(&mut h).modal = Some(Modal::NewTemplate {
+        name: "是正".into(),
+        layout: (1, 3, true),
+        start: Start::Corrective,
+        corrective: CorrectiveSpec {
+            before: Vec::new(),
+            ..CorrectiveSpec::default()
+        },
+        error: None,
+    });
+    h.run();
+    h.get_by_label("作成").click();
+    h.run();
+    assert!(
+        matches!(app(&mut h).modal, Some(Modal::NewTemplate { .. })),
+        "項目が無ければ作れない"
+    );
+}
+
+#[test]
 fn new_template_dialog_rejects_bad_name_and_can_be_cancelled() {
     let mut h = harness();
     app(&mut h).modal = Some(Modal::NewTemplate {
         name: "a/b".into(),
         layout: (2, 2, false),
-        starter: true,
+        start: Start::Fields,
+        corrective: CorrectiveSpec::default(),
         error: None,
     });
     h.run();
@@ -322,7 +392,8 @@ fn new_template_uses_chosen_layout() {
     app(&mut h).modal = Some(Modal::NewTemplate {
         name: " 横長 ".into(),
         layout: (2, 1, false),
-        starter: false,
+        start: Start::Blank,
+        corrective: CorrectiveSpec::default(),
         error: None,
     });
     h.run();

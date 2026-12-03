@@ -2,6 +2,7 @@
 
 mod app;
 mod canvas;
+mod corrective;
 mod doc;
 mod layout;
 mod layout_picker;
