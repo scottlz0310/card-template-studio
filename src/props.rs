@@ -758,16 +758,18 @@ fn font_props(ui: &mut egui::Ui, doc: &mut Document, idx: &[usize]) {
         effect_props(ui, &mut f);
     }
     let target_size = tpl::read_fmt_u16(&fmt, fmt_off::SIZE);
-    let size_differs_in_selection = explicit_size_set
-        && captions
-            .iter()
-            .any(|&i| tpl::read_fmt_u16(&caption_ref(doc, i).fmt, fmt_off::SIZE) != target_size);
+    let size_targets: Vec<usize> = captions
+        .iter()
+        .copied()
+        .filter(|&i| tpl::read_fmt_u16(&caption_ref(doc, i).fmt, fmt_off::SIZE) != target_size)
+        .collect();
+    let size_differs_in_selection = explicit_size_set && !size_targets.is_empty();
     if (face.clone(), fmt) != before || size_differs_in_selection {
         // 文字の大きさが変わるときは、セルの高さを追従させる。カードの下端に収まらないときは、変更ごと取り消す
         let size = fmt_off::SIZE..fmt_off::SIZE + 2;
         let size_changed = fmt[size.clone()] != before.1[size] || size_differs_in_selection;
-        let plan = if size_changed {
-            match doc.plan_font_size(&captions, target_size) {
+        let plan = if size_changed && !size_targets.is_empty() {
+            match doc.plan_font_size(&size_targets, target_size) {
                 Ok(plan) => Some(plan),
                 Err(why) => {
                     doc.notice = Some(why);
@@ -1929,6 +1931,45 @@ mod tests {
         let second_restored_h =
             h.state().doc.template.objects[1].rect[3] - h.state().doc.template.objects[1].rect[1];
         assert!((second_restored_h - second_initial_h).abs() < 1e-9);
+    }
+
+    #[test]
+    fn font_size_preset_skips_unchanged_row_near_bottom_when_shrinking_other_row() {
+        let card_h = card_frame(&tpl::Template::default()).height;
+        // 先頭は 12 pt のままカード下端ぎりぎりに高さ 0.11 in で配置（変更不要な別行）
+        let mut bottom_unchanged = caption("工種", "工種", false, 0.2);
+        let bottom_rect = [0.2, card_h - 0.12, 1.2, card_h - 0.01];
+        bottom_unchanged.rect = bottom_rect;
+
+        // 別行の 18 pt 項目を定番の 12 pt に縮小する
+        let mut upper_18pt = caption("種別", "種別", false, 0.2);
+        if let Body::Caption(c) = &mut upper_18pt.body {
+            Fmt(&mut c.fmt).set_u16(fmt_off::SIZE, 18);
+        }
+        let upper_initial_h = (18.0 * 1.1 + 3.0) / 72.0;
+        upper_18pt.rect = [0.2, 0.2, 1.2, 0.2 + upper_initial_h];
+
+        let mut h = harness(vec![bottom_unchanged, upper_18pt], &[0, 1]);
+        h.get_by_label("定番の文字サイズ").click();
+        h.run();
+        h.get_by_label("12 pt").click();
+        h.run();
+
+        assert!(h.state().doc.notice.is_none());
+        assert_eq!(
+            tpl::read_fmt_u16(&caption_ref(&h.state().doc, 0).fmt, fmt_off::SIZE),
+            12
+        );
+        assert_eq!(
+            tpl::read_fmt_u16(&caption_ref(&h.state().doc, 1).fmt, fmt_off::SIZE),
+            12
+        );
+        // 下端の未変更行は高さを広げられずそのまま保たれる
+        assert_eq!(h.state().doc.template.objects[0].rect, bottom_rect);
+        // 上の 18 pt 行は 12 pt 相当に縮小される
+        let upper_after_h =
+            h.state().doc.template.objects[1].rect[3] - h.state().doc.template.objects[1].rect[1];
+        assert!(upper_after_h < upper_initial_h);
     }
 
     #[test]
