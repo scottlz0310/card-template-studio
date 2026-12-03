@@ -1016,7 +1016,7 @@ fn insert_table_dialog_edits_the_rows_and_arms_the_table_tool() {
     open_menu(&mut h, "編集", "表組の挿入…");
     assert!(matches!(app(&mut h).modal, Some(Modal::InsertTable { .. })));
     let fields = |h: &mut H| match &app(h).modal {
-        Some(Modal::InsertTable { spec }) => spec.fields.clone(),
+        Some(Modal::InsertTable { spec }) => spec.fields(),
         _ => panic!("表組の挿入が開いていない"),
     };
     // 最初は標準の 6 行
@@ -1047,8 +1047,8 @@ fn insert_table_dialog_edits_the_rows_and_arms_the_table_tool() {
     h.run();
     assert!(app(&mut h).modal.is_none());
     assert_eq!(app(&mut h).tool, Tool::Table);
-    assert_eq!(app(&mut h).canvas.table.fields.len(), 6);
-    assert_eq!(app(&mut h).canvas.table.fields[0], "細別");
+    assert_eq!(app(&mut h).canvas.table.rows.len(), 6);
+    assert_eq!(app(&mut h).canvas.table.rows[0].field, "細別");
 }
 
 #[test]
@@ -1071,7 +1071,7 @@ fn insert_table_dialog_presets_cancel_and_row_limits() {
     h.run();
     match &app(&mut h).modal {
         Some(Modal::InsertTable { spec }) => {
-            assert_eq!(spec.fields, ["工種", "種別", "写真タイトル"])
+            assert_eq!(spec.fields(), ["工種", "種別", "写真タイトル"])
         }
         _ => panic!("表組の挿入が開いていない"),
     }
@@ -1111,7 +1111,7 @@ fn insert_table_buttons_stay_reachable_with_many_rows_at_the_minimum_window_size
             StudioApp::new(&cc.egui_ctx, None, None, Box::new(MemoryStore::default()))
         });
     h.run();
-    app(&mut h).canvas.table.fields = (0..20).map(|_| "工種".to_string()).collect();
+    app(&mut h).canvas.table.rows = (0..20).map(|_| crate::doc::TableRow::new("工種")).collect();
     open_menu(&mut h, "編集", "表組の挿入…");
     for name in ["置く場所を決める", "やめる"] {
         let r = h.get_by_label(name).rect();
@@ -1122,7 +1122,7 @@ fn insert_table_buttons_stay_reachable_with_many_rows_at_the_minimum_window_size
     }
     // 一覧の下の方の行も、スクロールで操作できる（行が 20 のまま残っている）
     match &app(&mut h).modal {
-        Some(Modal::InsertTable { spec }) => assert_eq!(spec.fields.len(), 20),
+        Some(Modal::InsertTable { spec }) => assert_eq!(spec.rows.len(), 20),
         _ => panic!("表組の挿入が開いていない"),
     }
 }
@@ -1322,7 +1322,7 @@ fn edit_table_modal_updates_rows_preserving_custom_label_and_undoes_in_one_step(
         a.doc.table_region_at(0).expect("table region")
     };
     let spec = TableSpec {
-        fields: region.fields.clone(),
+        rows: region.edit_rows(),
         label_pct: region.label_pct,
     };
     app(&mut h).modal = Some(Modal::EditTable { region, spec });
@@ -1350,4 +1350,61 @@ fn edit_table_modal_updates_rows_preserving_custom_label_and_undoes_in_one_step(
     // Undo 1 回で元の 2 行（4 部品）に戻る
     app(&mut h).doc.undo();
     assert_eq!(app(&mut h).doc.template.objects.len(), 4);
+}
+
+#[test]
+fn edit_table_modal_keeps_dragged_column_width_when_ratio_untouched() {
+    let mut h = harness();
+    let region = {
+        let a = app(&mut h);
+        a.doc = Document::new(Template::default(), "edit-tbl", None);
+        a.doc
+            .add_field_table(&["工種".into(), "種別".into()], [1.0, 1.0, 4.0, 2.0], 0.3);
+        // 列境界ドラッグ相当: 項目名の列を 70%（編集欄の範囲外）にする
+        for (l, r) in [(0, 1), (2, 3)] {
+            a.doc.template.objects[l].rect[2] = 3.1;
+            a.doc.template.objects[r].rect[0] = 3.1;
+        }
+        a.doc.table_region_at(0).expect("table region")
+    };
+    assert_eq!(region.label_pct, 70);
+    let spec = TableSpec {
+        rows: region.edit_rows(),
+        label_pct: region.label_pct,
+    };
+    app(&mut h).modal = Some(Modal::EditTable { region, spec });
+    h.run();
+    h.get_by_label("反映").click();
+    h.run();
+
+    assert!(h.state().modal.is_none());
+    let a = app(&mut h);
+    for i in [0, 2] {
+        assert!((a.doc.template.objects[i].normalized()[2] - 3.1).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn edit_table_modal_reports_stale_region_instead_of_applying() {
+    let mut h = harness();
+    let region = {
+        let a = app(&mut h);
+        a.doc = Document::new(Template::default(), "edit-tbl", None);
+        a.doc
+            .add_field_table(&["工種".into(), "種別".into()], [1.0, 1.0, 4.0, 2.0], 0.3);
+        let region = a.doc.table_region_at(0).expect("table region");
+        a.doc.template.objects.remove(3);
+        region
+    };
+    let spec = TableSpec {
+        rows: region.edit_rows(),
+        label_pct: region.label_pct,
+    };
+    app(&mut h).modal = Some(Modal::EditTable { region, spec });
+    h.run();
+    h.get_by_label("反映").click();
+    h.run();
+
+    assert!(matches!(h.state().modal, Some(Modal::Message { .. })));
+    assert_eq!(app(&mut h).doc.template.objects.len(), 3);
 }

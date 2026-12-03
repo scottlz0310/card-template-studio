@@ -882,7 +882,7 @@ fn outline_offsets_fill_the_disk_without_gaps() {
 #[test]
 fn table_tool_places_a_whole_table_in_the_dragged_rect() {
     let table = TableSpec {
-        fields: vec!["工種".into(), "種別".into()],
+        rows: crate::doc::rows_for_fields(&["工種", "種別"], &[]),
         label_pct: 25,
     };
     let mut doc = Document::new(Template::default(), "t", None);

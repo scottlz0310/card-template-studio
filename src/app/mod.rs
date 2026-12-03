@@ -343,7 +343,7 @@ impl eframe::App for StudioApp {
                     CanvasAction::EditTable(region) => {
                         if self.modal.is_none() {
                             let spec = TableSpec {
-                                fields: region.fields.clone(),
+                                rows: region.edit_rows(),
                                 label_pct: region.label_pct,
                             };
                             self.modal = Some(Modal::EditTable { region, spec });

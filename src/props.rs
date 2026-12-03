@@ -1,6 +1,6 @@
 //! 右側のプロパティ欄。値を変えたら Document::checkpoint で「元に戻す」に積む。
 
-use crate::doc::{Document, KNOWN_FIELDS};
+use crate::doc::{Document, KNOWN_FIELDS, label_text_follows_field};
 use crate::layout::{self, card_frame};
 use crate::layout_picker;
 use crate::tpl::{self, Body, Fmt, MM_PER_INCH, SjisString, fmt_off};
@@ -685,12 +685,6 @@ fn caption_ref(doc: &Document, i: usize) -> &tpl::CaptionBody {
     }
 }
 
-/// 項目名（固定の文字）で「対応する項目」を変えたとき、表示する文字も連動してよいか。
-/// 空・変更前の項目名と一致・既知の項目名のいずれかであれば連動し、自由記入は保護する。
-fn should_sync_caption_text(prev_text: &str, prev_field: &str) -> bool {
-    prev_text.is_empty() || prev_text == prev_field || KNOWN_FIELDS.contains(&prev_text)
-}
-
 fn caption_props(
     ui: &mut egui::Ui,
     doc: &mut Document,
@@ -746,7 +740,7 @@ fn caption_props(
             c.field = SjisString::from_str(&v);
             if !c.is_value_cell()
                 && !v.is_empty()
-                && should_sync_caption_text(&prev_text, &prev_field)
+                && label_text_follows_field(&prev_text, &prev_field)
             {
                 c.text = SjisString::from_str(&v);
             }
