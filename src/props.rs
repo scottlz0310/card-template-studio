@@ -16,6 +16,10 @@ pub const FACES: &[&str] = &[
     "ＭＳ 明朝",
 ];
 
+pub const FONT_SIZE_MIN: u16 = 4;
+pub const FONT_SIZE_MAX: u16 = 96;
+pub const FONT_SIZE_PRESETS: &[u16] = &[8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
+
 /// 画面から変えてよい書式の位置と長さ。ここに無いバイト（意味が未確定）は決して書き換えない
 const EDITABLE_FIELDS: &[(usize, usize)] = &[
     (fmt_off::ITALIC, 1),
@@ -593,7 +597,7 @@ fn font_props(ui: &mut egui::Ui, doc: &mut Document, idx: &[usize]) {
         let mut f = Fmt(&mut fmt);
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt(("face", first))
-                .width(140.0)
+                .width(180.0)
                 .selected_text(face.clone())
                 .show_ui(ui, |ui| {
                     for name in FACES {
@@ -602,11 +606,64 @@ fn font_props(ui: &mut egui::Ui, doc: &mut Document, idx: &[usize]) {
                 })
                 .response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "書体"));
+        });
+        ui.horizontal(|ui| {
+            let size_label = ui.label("大きさ");
             let mut size = f.u16(fmt_off::SIZE);
+            let mut size_changed = false;
+            let can_dec = size > FONT_SIZE_MIN;
+            let dec = ui
+                .add_enabled(can_dec, egui::Button::new("－"))
+                .on_hover_text("文字サイズを小さくする（-1 pt）");
+            if dec.clicked() {
+                size = size.saturating_sub(1).max(FONT_SIZE_MIN);
+                size_changed = true;
+            }
+            dec.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, can_dec, "文字サイズを小さくする")
+            });
             if ui
-                .add(egui::DragValue::new(&mut size).range(4..=96).suffix(" pt"))
+                .add(
+                    egui::DragValue::new(&mut size)
+                        .range(FONT_SIZE_MIN..=FONT_SIZE_MAX)
+                        .clamp_existing_to_range(false)
+                        .suffix(" pt"),
+                )
+                .labelled_by(size_label.id)
                 .changed()
             {
+                size_changed = true;
+            }
+            let can_inc = size < FONT_SIZE_MAX;
+            let inc = ui
+                .add_enabled(can_inc, egui::Button::new("＋"))
+                .on_hover_text("文字サイズを大きくする（+1 pt）");
+            if inc.clicked() {
+                size = size.saturating_add(1).min(FONT_SIZE_MAX);
+                size_changed = true;
+            }
+            inc.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, can_inc, "文字サイズを大きくする")
+            });
+            egui::ComboBox::from_id_salt(("font-size-preset", first))
+                .width(56.0)
+                .selected_text("定番")
+                .show_ui(ui, |ui| {
+                    for &pt in FONT_SIZE_PRESETS {
+                        if ui
+                            .selectable_label(size == pt, format!("{pt} pt"))
+                            .clicked()
+                        {
+                            size = pt;
+                            size_changed = true;
+                        }
+                    }
+                })
+                .response
+                .widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "定番の文字サイズ")
+                });
+            if size_changed {
                 f.set_u16(fmt_off::SIZE, size);
             }
         });
@@ -1766,5 +1823,113 @@ mod tests {
             (cm_value_body(&h, 0).layout, cm_value_body(&h, 1).layout),
             (0, 2)
         );
+    }
+
+    #[test]
+    fn font_size_step_buttons_coalesce_undo_and_update_cell_height() {
+        let mut obj = caption("工種", "工種", false, 0.2);
+        obj.rect = [0.2, 0.5, 1.2, 0.5 + (12.0 * 1.1 + 3.0) / 72.0];
+        let mut h = harness(vec![obj], &[0]);
+        let initial_size = tpl::read_fmt_u16(&caption_ref(&h.state().doc, 0).fmt, fmt_off::SIZE);
+        let initial_h =
+            h.state().doc.template.objects[0].rect[3] - h.state().doc.template.objects[0].rect[1];
+
+        h.get_by_label("文字サイズを大きくする").click();
+        h.run();
+        h.get_by_label("文字サイズを大きくする").click();
+        h.run();
+        assert_eq!(
+            tpl::read_fmt_u16(&caption_ref(&h.state().doc, 0).fmt, fmt_off::SIZE),
+            initial_size + 2
+        );
+        let grown_h =
+            h.state().doc.template.objects[0].rect[3] - h.state().doc.template.objects[0].rect[1];
+        assert!(grown_h > initial_h);
+
+        h.get_by_label("文字サイズを小さくする").click();
+        h.run();
+        assert_eq!(
+            tpl::read_fmt_u16(&caption_ref(&h.state().doc, 0).fmt, fmt_off::SIZE),
+            initial_size + 1
+        );
+
+        // 連続した増減操作は 1 回の Undo で元の大きさと高さに戻る
+        h.state_mut().doc.undo();
+        assert_eq!(
+            tpl::read_fmt_u16(&caption_ref(&h.state().doc, 0).fmt, fmt_off::SIZE),
+            initial_size
+        );
+        let restored_h =
+            h.state().doc.template.objects[0].rect[3] - h.state().doc.template.objects[0].rect[1];
+        assert!((restored_h - initial_h).abs() < 1e-9);
+    }
+
+    #[test]
+    fn font_size_preset_dropdown_sets_selected_size() {
+        let mut h = harness(vec![caption("工種", "工種", false, 0.2)], &[0]);
+        h.get_by_label("定番の文字サイズ").click();
+        h.run();
+        h.get_by_label("8 pt").click();
+        h.run();
+        assert_eq!(
+            tpl::read_fmt_u16(&caption_ref(&h.state().doc, 0).fmt, fmt_off::SIZE),
+            8
+        );
+    }
+
+    #[test]
+    fn font_size_step_buttons_respect_min_max_and_card_bottom() {
+        use egui_kittest::kittest::NodeT;
+
+        // 最小・最大ではそれぞれ縮小・拡大ボタンが無効
+        let mut min_obj = caption("工種", "工種", false, 0.2);
+        if let Body::Caption(c) = &mut min_obj.body {
+            Fmt(&mut c.fmt).set_u16(fmt_off::SIZE, FONT_SIZE_MIN);
+        }
+        let h_min = harness(vec![min_obj], &[0]);
+        assert!(
+            h_min
+                .get_by_label("文字サイズを小さくする")
+                .accesskit_node()
+                .is_disabled()
+        );
+        assert!(
+            !h_min
+                .get_by_label("文字サイズを大きくする")
+                .accesskit_node()
+                .is_disabled()
+        );
+
+        let mut max_obj = caption("工種", "工種", false, 0.2);
+        if let Body::Caption(c) = &mut max_obj.body {
+            Fmt(&mut c.fmt).set_u16(fmt_off::SIZE, FONT_SIZE_MAX);
+        }
+        let h_max = harness(vec![max_obj], &[0]);
+        assert!(
+            !h_max
+                .get_by_label("文字サイズを小さくする")
+                .accesskit_node()
+                .is_disabled()
+        );
+        assert!(
+            h_max
+                .get_by_label("文字サイズを大きくする")
+                .accesskit_node()
+                .is_disabled()
+        );
+
+        // カード下端ぎりぎりの部品は拡大ボタンで拒否され、元のサイズと通知を保つ
+        let card_h = card_frame(&tpl::Template::default()).height;
+        let mut bottom_obj = caption("工種", "工種", false, 0.2);
+        bottom_obj.rect = [0.2, card_h - 0.12, 1.2, card_h - 0.01];
+        let mut h_bottom = harness(vec![bottom_obj], &[0]);
+        let before = tpl::read_fmt_u16(&caption_ref(&h_bottom.state().doc, 0).fmt, fmt_off::SIZE);
+        h_bottom.get_by_label("文字サイズを大きくする").click();
+        h_bottom.run();
+        assert_eq!(
+            tpl::read_fmt_u16(&caption_ref(&h_bottom.state().doc, 0).fmt, fmt_off::SIZE),
+            before
+        );
+        assert!(h_bottom.state().doc.notice.is_some());
     }
 }
