@@ -27,6 +27,13 @@ mod shortcuts;
 #[cfg(test)]
 mod tests;
 
+pub const APP_NAME: &str = "カードテンプレート工房";
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub fn app_title() -> String {
+    format!("{APP_NAME} v{APP_VERSION}")
+}
+
 const MM: f64 = 1.0 / MM_PER_INCH;
 
 enum Pending {
@@ -54,6 +61,7 @@ enum Modal {
     InsertTable {
         spec: TableSpec,
     },
+    About,
 }
 
 /// 表組の行数の上限
@@ -264,9 +272,10 @@ impl eframe::App for StudioApp {
             self.applied_theme = self.view.theme;
         }
         let title = format!(
-            "{}{} - カードテンプレート工房",
+            "{}{} - {}",
             self.doc.name,
-            if self.doc.dirty { " *" } else { "" }
+            if self.doc.dirty { " *" } else { "" },
+            app_title(),
         );
         if title != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));

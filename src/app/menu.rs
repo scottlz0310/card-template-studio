@@ -169,6 +169,10 @@ impl StudioApp {
                         body: HELP.into(),
                     });
                 }
+                ui.separator();
+                if ui.button("バージョン情報…").clicked() {
+                    self.modal = Some(Modal::About);
+                }
             });
         });
     }

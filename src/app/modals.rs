@@ -268,6 +268,29 @@ impl StudioApp {
                     next = Some(Modal::Message { title, body });
                 }
             }
+            Modal::About => {
+                egui::Modal::new(egui::Id::unique("about")).show(ctx, |ui| {
+                    ui.set_min_width(340.0);
+                    ui.set_max_width(480.0);
+                    ui.heading(APP_NAME);
+                    ui.add_space(4.0);
+                    ui.label(format!("バージョン: v{APP_VERSION}"));
+                    ui.label(env!("CARGO_PKG_DESCRIPTION"));
+                    ui.add_space(4.0);
+                    ui.label(format!("ライセンス: {}", env!("CARGO_PKG_LICENSE")));
+                    ui.horizontal(|ui| {
+                        ui.label("リポジトリ:");
+                        ui.hyperlink(env!("CARGO_PKG_REPOSITORY"));
+                    });
+                    ui.add_space(8.0);
+                    if ui.button("閉じる").clicked() {
+                        keep = false;
+                    }
+                });
+                if keep {
+                    next = Some(Modal::About);
+                }
+            }
         }
         if self.modal.is_none() {
             self.modal = next;

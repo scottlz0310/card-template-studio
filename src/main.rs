@@ -99,7 +99,7 @@ fn main() -> eframe::Result<()> {
     };
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("カードテンプレート工房")
+        .with_title(app::app_title())
         .with_inner_size([1024.0, 700.0])
         .with_min_inner_size([960.0, 600.0]);
     if let Some(icon) = load_app_icon() {
