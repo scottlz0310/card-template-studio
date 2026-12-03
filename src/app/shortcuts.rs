@@ -47,9 +47,11 @@ impl StudioApp {
             return;
         }
         if z {
+            self.canvas.cancel_drag();
             self.doc.undo();
         }
         if y || sz {
+            self.canvas.cancel_drag();
             self.doc.redo();
         }
         let (c, x, v, d, a, del, esc, zero, row) = ctx.input_mut(|i| {
@@ -69,23 +71,28 @@ impl StudioApp {
             self.clipboard = self.doc.copy_selected();
         }
         if x {
+            self.canvas.cancel_drag();
             self.clipboard = self.doc.copy_selected();
             self.doc.delete_selected();
         }
         if v {
+            self.canvas.cancel_drag();
             let objs = self.clipboard.clone();
             self.doc.paste(&objs, 2.0 * MM);
         }
         if d {
+            self.canvas.cancel_drag();
             self.duplicate();
         }
         if row {
+            self.canvas.cancel_drag();
             self.doc.add_row_below();
         }
         if a {
             self.doc.select_all();
         }
         if del {
+            self.canvas.cancel_drag();
             self.doc.delete_selected();
         }
         if esc {

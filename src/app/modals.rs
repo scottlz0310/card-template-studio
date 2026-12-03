@@ -57,6 +57,7 @@ impl StudioApp {
                                     };
                                     let mut d = Document::new(template, name.trim(), None);
                                     d.dirty = true;
+                                    self.canvas.cancel_drag();
                                     self.doc = d;
                                     self.view.fit_pending = true;
                                     keep = false;
