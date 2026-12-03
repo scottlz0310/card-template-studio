@@ -18,6 +18,9 @@ pub struct TableRegion {
     pub fields: Vec<String>,
     /// 項目名列の幅の割合（%）。列境界ドラッグで編集範囲（10..=60）の外にもなり得るので丸めない
     pub label_pct: u32,
+    /// 検出の起点にした部品。列の境界が行ごとにわずかにずれていると、起点によって `label_pct` が変わるので、
+    /// 反映前に同じ起点から検出し直して、開いた後に文書が変わっていないかを確かめる
+    pub seed: usize,
 }
 
 impl TableRegion {
@@ -606,12 +609,15 @@ impl Document {
             .collect();
 
         let mut pairs: Vec<(usize, usize, [f64; 4], f64, String)> = Vec::new();
+        // 組になれる項目値が 2 つ以上ある（重なったセルがある）項目名。行を一意に決められない
+        let mut ambiguous_labels = BTreeSet::new();
         for &(li, lr, l_is_val, l_field) in &captions {
             if l_is_val || l_field.is_empty() {
                 continue;
             }
             let lc = (lr[1] + lr[3]) / 2.0;
             let mut best: Option<(usize, [f64; 4], f64)> = None;
+            let mut candidates = 0;
             for &(ri, rr, r_is_val, r_field) in &captions {
                 if ri == li || !r_is_val || r_field != l_field {
                     continue;
@@ -621,9 +627,15 @@ impl Document {
                     continue;
                 }
                 let gap = (rr[0] - lr[2]).abs();
-                if rr[0] >= lr[0] && gap <= gap_tol && best.is_none_or(|b| gap < b.2) {
-                    best = Some((ri, rr, gap));
+                if rr[0] >= lr[0] && gap <= gap_tol {
+                    candidates += 1;
+                    if best.is_none_or(|b| gap < b.2) {
+                        best = Some((ri, rr, gap));
+                    }
                 }
+            }
+            if candidates > 1 {
+                ambiguous_labels.insert(li);
             }
             if let Some((ri, rr, _)) = best {
                 let row_rect = [
@@ -682,7 +694,11 @@ impl Document {
             end += 1;
         }
         let group = &aligned[start..=end];
-        if group.len() < 2 || group.iter().any(|(_, r, _, _, _)| value_users[r] > 1) {
+        if group.len() < 2
+            || group
+                .iter()
+                .any(|(l, r, _, _, _)| value_users[r] > 1 || ambiguous_labels.contains(l))
+        {
             return None;
         }
 
@@ -707,6 +723,7 @@ impl Document {
             rect: [x0, y0, x1, y1],
             fields,
             label_pct: pct,
+            seed: target_idx,
         })
     }
 
@@ -728,7 +745,7 @@ impl Document {
         let Some(&(first_l, first_r)) = region.rows.first() else {
             return false;
         };
-        if rows.is_empty() || self.table_region_at(first_l).as_ref() != Some(region) {
+        if rows.is_empty() || self.table_region_at(region.seed).as_ref() != Some(region) {
             return false;
         }
 
@@ -753,21 +770,29 @@ impl Document {
             let (lr, rr) = (rect_of(src_l), rect_of(src_r));
             let mut l_obj = self.template.objects[src_l].clone();
             let mut r_obj = self.template.objects[src_r].clone();
+            // 項目を変えていない既存の行は、項目のバイト列を書き直さない（CP932 の再エンコードで元のバイト列が変わり得る）
+            let field_changed = origin.is_none_or(|o| region.fields[o] != row.field);
             if let Body::Caption(c) = &mut l_obj.body {
-                let prev_field = c.field.to_string_lossy();
                 if origin.is_none()
-                    || (prev_field != row.field
-                        && label_text_follows_field(&c.text.to_string_lossy(), &prev_field))
+                    || (field_changed
+                        && label_text_follows_field(
+                            &c.text.to_string_lossy(),
+                            &c.field.to_string_lossy(),
+                        ))
                 {
                     c.text = SjisString::from_str(&row.field);
                 }
-                c.field = SjisString::from_str(&row.field);
+                if field_changed {
+                    c.field = SjisString::from_str(&row.field);
+                }
             }
             if let Body::Caption(c) = &mut r_obj.body {
                 if origin.is_none() {
                     c.text = SjisString::from_str("");
                 }
-                c.field = SjisString::from_str(&row.field);
+                if field_changed {
+                    c.field = SjisString::from_str(&row.field);
+                }
             }
             let (ly, ry) = if keep_y {
                 ([lr[1], lr[3]], [rr[1], rr[3]])
@@ -3048,6 +3073,61 @@ mod tests {
         d.undo();
         assert!(d.template.objects.is_empty());
         assert!(!d.can_undo());
+    }
+
+    #[test]
+    fn replace_table_opened_from_lower_row_applies_with_slightly_shifted_divider() {
+        // 幅 3 in の 2 行。上段の境界は左端から 1.20 in、下段は 1.23 in（差は検出許容の 1 mm 以内）
+        let mut d = table_doc(&["工種", "種別"]);
+        d.template.objects[2].rect[2] = 2.23;
+        d.template.objects[3].rect[0] = 2.23;
+        let from_upper = d.table_region_at(0).expect("上段から");
+        let from_lower = d.table_region_at(2).expect("下段から");
+        assert_ne!(from_upper.label_pct, from_lower.label_pct);
+        assert!(d.replace_table_region(&from_lower, &from_lower.edit_rows(), None));
+        assert!(near(d.template.objects[2].rect, [1.0, 2.5, 2.23, 3.0]));
+        assert!(near(d.template.objects[3].rect, [2.23, 2.5, 4.0, 3.0]));
+    }
+
+    #[test]
+    fn table_region_rejects_overlapping_duplicate_value() {
+        let mut d = table_doc(&["工種", "種別"]);
+        // 1 行目の項目値と同じ項目・位置の項目値を重ねる（項目名から見て組の相手を決められない）
+        let dup = d.template.objects[1].clone();
+        d.template.objects.push(dup);
+        for i in 0..d.template.objects.len() {
+            assert_eq!(d.table_region_at(i), None, "{i} から開いた");
+        }
+    }
+
+    #[test]
+    fn replace_table_keeps_field_bytes_of_unchanged_rows() {
+        let mut d = table_doc(&["工種", "種別"]);
+        // CP932 に再エンコードすると変わるバイト列（NEC 選定 IBM 拡張の FA 4A、末尾の不完全な 81）
+        let raw = [vec![0xFA, 0x4A], vec![0x8D, 0x48, 0x81]];
+        for (row, bytes) in raw.iter().enumerate() {
+            for i in [row * 2, row * 2 + 1] {
+                if let Body::Caption(c) = &mut d.template.objects[i].body {
+                    c.field = SjisString(bytes.clone());
+                }
+            }
+        }
+        let region = d.table_region_at(0).expect("表組");
+        let mut rows = region.edit_rows();
+        rows.push(TableRow::new("細別"));
+        assert!(d.replace_table_region(&region, &rows, Some(0.5)));
+        for (row, bytes) in raw.iter().enumerate() {
+            assert_eq!(&caption_of(&d, row * 2).field.0, bytes);
+            assert_eq!(&caption_of(&d, row * 2 + 1).field.0, bytes);
+        }
+        // 項目を変えた行だけ、新しい項目で書き直す
+        let region = d.table_region_at(0).expect("表組");
+        let mut rows = region.edit_rows();
+        rows[0].field = "種別".into();
+        assert!(d.replace_table_region(&region, &rows, None));
+        assert_eq!(caption_of(&d, 0).field.to_string_lossy(), "種別");
+        assert_eq!(caption_of(&d, 1).field.to_string_lossy(), "種別");
+        assert_eq!(&caption_of(&d, 2).field.0, &raw[1]);
     }
 
     #[test]
