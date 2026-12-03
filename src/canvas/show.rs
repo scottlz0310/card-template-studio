@@ -204,8 +204,10 @@ pub fn show(
                 max_y,
                 ..
             }) => {
-                if let Some(&(l, _)) = pairs.first() {
-                    let x = doc.template.objects[l].normalized()[2];
+                if let Some(&(l, _)) = pairs.first()
+                    && let Some(obj) = doc.template.objects.get(l)
+                {
+                    let x = obj.normalized()[2];
                     clip.line_segment(
                         [xf.pt(x, *min_y), xf.pt(x, *max_y)],
                         Stroke::new(2.5, ACCENT),

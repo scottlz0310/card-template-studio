@@ -1253,3 +1253,56 @@ fn delete_during_column_divider_drag_cancels_drag_safely() {
     assert_eq!(app(&mut h).doc.template.objects[0].rect[0], orig_label[0]);
     assert_eq!(app(&mut h).doc.template.objects[1].rect[2], orig_value[2]);
 }
+
+#[test]
+fn opening_file_during_column_divider_drag_cancels_drag_safely() {
+    let tmp = TempDir::new("drag-open-file");
+    let empty_path = tmp.path().join("empty.TPL");
+    Document::new(Template::default(), "empty", None)
+        .save_to(&empty_path)
+        .expect("save empty");
+
+    let mut h = harness();
+    {
+        let a = app(&mut h);
+        a.doc = Document::new(Template::default(), "drag-open", None);
+        a.doc.add_field_row("工種", (1.2, 0.2), 0.8, 1.2, 0.4);
+        a.doc.selection.clear();
+        a.view.fit_pending = true;
+    }
+    h.run();
+
+    let probe = egui::pos2(500.0, 300.0);
+    h.input_mut().events.push(egui::Event::PointerMoved(probe));
+    h.step();
+    let (ix, iy) = app(&mut h).canvas.cursor_inch.expect("cursor on canvas");
+    let ppi = 96.0 * app(&mut h).view.zoom;
+    let divider_pos = egui::pos2(
+        probe.x + (2.0 - ix) as f32 * ppi,
+        probe.y + (0.4 - iy) as f32 * ppi,
+    );
+    h.input_mut()
+        .events
+        .push(egui::Event::PointerMoved(divider_pos));
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: divider_pos,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    h.step();
+    h.input_mut().events.push(egui::Event::PointerMoved(
+        divider_pos + egui::vec2(20.0, 0.0),
+    ));
+    h.step();
+    assert!(app(&mut h).canvas.is_column_divider_drag());
+
+    // ドラッグしたまま部品 0 件の別ファイルを開いてもパニックせずドラッグが終了する
+    app(&mut h).open_file(empty_path);
+    h.input_mut().events.push(egui::Event::PointerMoved(
+        divider_pos + egui::vec2(40.0, 0.0),
+    ));
+    h.step();
+    assert!(!app(&mut h).canvas.is_column_divider_drag());
+    assert!(app(&mut h).doc.template.objects.is_empty());
+}

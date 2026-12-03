@@ -146,12 +146,15 @@ fn handle_under(doc: &Document, p: Pt, tol: f64) -> Option<Target> {
 fn column_divider_under(doc: &Document, p: Pt, tol: f64) -> Option<ColumnDividerHit> {
     let sel = doc.selected_editable();
     let multi_mode = sel.len() >= 2;
-    let pool: Vec<(usize, [f64; 4], bool)> = if multi_mode {
+    let pool: Vec<(usize, [f64; 4], bool, &[u8])> = if multi_mode {
         sel.into_iter()
             .filter_map(|i| match &doc.template.objects[i].body {
-                Body::Caption(c) => {
-                    Some((i, doc.template.objects[i].normalized(), c.is_value_cell()))
-                }
+                Body::Caption(c) => Some((
+                    i,
+                    doc.template.objects[i].normalized(),
+                    c.is_value_cell(),
+                    c.field.0.as_slice(),
+                )),
                 _ => None,
             })
             .collect()
@@ -161,7 +164,9 @@ fn column_divider_under(doc: &Document, p: Pt, tol: f64) -> Option<ColumnDivider
             .iter()
             .enumerate()
             .filter_map(|(i, o)| match &o.body {
-                Body::Caption(c) => Some((i, o.normalized(), c.is_value_cell())),
+                Body::Caption(c) => {
+                    Some((i, o.normalized(), c.is_value_cell(), c.field.0.as_slice()))
+                }
                 _ => None,
             })
             .collect()
@@ -170,17 +175,17 @@ fn column_divider_under(doc: &Document, p: Pt, tol: f64) -> Option<ColumnDivider
         return None;
     }
 
-    // 同じ行で左右に接する「項目名（左）＋項目値（右）」のペア（隙間 1 mm 以下）を列挙
+    // 同じ行で左右に接し、同じ非空項目を持つ「項目名（左）＋項目値（右）」のペア（隙間 1 mm 以下）を列挙
     let gap_tol = 1.0 / MM_PER_INCH;
     let mut all_pairs: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
-    for &(li, lr, l_is_val) in &pool {
-        if l_is_val {
+    for &(li, lr, l_is_val, l_field) in &pool {
+        if l_is_val || l_field.is_empty() {
             continue;
         }
         let lc = (lr[1] + lr[3]) / 2.0;
         let mut best: Option<(usize, f64, f64, f64, f64)> = None;
-        for &(ri, rr, r_is_val) in &pool {
-            if ri == li || !r_is_val {
+        for &(ri, rr, r_is_val, r_field) in &pool {
+            if ri == li || !r_is_val || r_field != l_field {
                 continue;
             }
             let rc = (rr[1] + rr[3]) / 2.0;
@@ -1519,5 +1524,14 @@ mod tests {
             locate(&doc, (2.0, 1.25), &env),
             Target::ColumnDivider(_)
         ));
+
+        // 固定文字（field 空）と独立した項目値（「写真タイトル」）が隣接しても列境界にならず部品移動になる
+        let value = Object::new(
+            Body::Caption(CaptionBody::new("", "写真タイトル", true, 12)),
+            [2.0, 1.0, 4.0, 1.5],
+        );
+        let mut doc_mixed = doc_of(vec![fixed([1.0, 1.0, 2.0, 1.5]), value]);
+        let d_mixed = press(&mut doc_mixed, Tool::Select, (2.0, 1.25), &env).drag;
+        assert!(matches!(d_mixed, Some(Drag::Move { .. })));
     }
 }

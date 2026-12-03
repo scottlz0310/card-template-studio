@@ -7,6 +7,7 @@ impl StudioApp {
     pub(super) fn open_file(&mut self, path: PathBuf) {
         match Document::open(&path) {
             Ok(d) => {
+                self.canvas.cancel_drag();
                 self.doc = d;
                 self.view.fit_pending = true;
                 self.tool = Tool::Select;
