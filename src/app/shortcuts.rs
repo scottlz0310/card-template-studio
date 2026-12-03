@@ -109,6 +109,7 @@ impl StudioApp {
             (Key::D, Tool::Value),
             (Key::R, Tool::Row),
             (Key::M, Tool::CmValue),
+            (Key::G, Tool::Draft),
         ];
         for (k, t) in tools {
             if ctx.input(|i| i.modifiers.is_none() && i.key_pressed(k)) {

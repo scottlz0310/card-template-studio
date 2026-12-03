@@ -4,7 +4,7 @@ use super::body::Body;
 use super::error::Result;
 use super::io::Reader;
 use super::object::Object;
-use super::{KIND_DRAFT, KIND_DRAW_OBJECT, KIND_PATTERN, KIND_POLY, KIND_RECT};
+use super::{KIND_DRAW_OBJECT, KIND_PATTERN, KIND_POLY, KIND_RECT};
 
 /// 図形の共通部分（CDrawObj 0x421230 / 0x421170。MFC DRAWCLI と同じ並び）。表示のためだけに読む
 #[derive(Clone, Debug, PartialEq)]
@@ -134,17 +134,6 @@ pub(super) fn skip_passthrough_body(r: &mut Reader, kind: u32) -> Result<()> {
         // CDrawObject: u16 ×3, 8 バイト, u32 ×2（0x426840）
         KIND_DRAW_OBJECT => {
             r.bytes(22)?;
-        }
-        // CDraftObject: 32 バイト, u32 ×2, 文字列 ×2, u32 ×4, 文字列, u32, 文字列, u32（0x41d320）
-        KIND_DRAFT => {
-            r.bytes(32 + 8)?;
-            r.cstring()?;
-            r.cstring()?;
-            r.bytes(16)?;
-            r.cstring()?;
-            r.bytes(4)?;
-            r.cstring()?;
-            r.bytes(4)?;
         }
         // CDrawRect: 共通 45 バイト + u32 ×5 + double ×2（0x421640）。CDrawPattern は + u32（0x421870）
         KIND_RECT | KIND_PATTERN => {

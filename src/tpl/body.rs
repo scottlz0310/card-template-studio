@@ -51,6 +51,55 @@ impl Default for PictureBody {
     }
 }
 
+/// 参考図（種類 6, CDraftObject）の本体（保存・読込 0x41d320）。
+///
+/// 並びは写真枠の本体から写真のパスと +0xec を除いたものと同じ形で、実機（2026-12-04, 写真に結び付けた
+/// 2000×800 の参考図をテンプレートとして登録）では、画像の大きさ以外は下の既定値のとおりだった。
+/// 画像の大きさを書き換えても、本体のテンプレートのプレビューは変わらなかった。
+/// 意味の分からない値は、読んだまま保持して書き戻す
+#[derive(Clone, Debug, PartialEq)]
+pub struct DraftBody {
+    pub head: [u8; 32],
+    pub u0: u32,
+    pub u1: u32,
+    pub s0: SjisString,
+    pub s1: SjisString,
+    pub u2: u32,
+    pub u3: u32,
+    /// 結び付けた参考図の画像の幅・高さ（ピクセル）。写真枠の +0xd4 / +0xd8 と同じ位置
+    pub image_w: u32,
+    pub image_h: u32,
+    /// 実機では "0"。書き換えても本体のテンプレートのプレビューは変わらなかった
+    pub s2: SjisString,
+    /// 本体のプレビューは「参考図 (値+1)枚目」と描く（0 始まり）。写真に結び付けた参考図の何枚目が入るかを
+    /// 表すと読めるが、2 枚目以降の画像が実際に入ることは未確認
+    /// （実機で 0 → 1枚目、1 → 2枚目）
+    pub index: u32,
+    pub s3: SjisString,
+    /// 実機では 3（写真枠の +0xe8 と同じ値）。書き換えてもプレビューは変わらなかった
+    pub u5: u32,
+}
+
+impl Default for DraftBody {
+    fn default() -> Self {
+        Self {
+            head: [0; 32],
+            u0: 0,
+            u1: 0,
+            s0: SjisString::default(),
+            s1: SjisString::default(),
+            u2: 0,
+            u3: 0,
+            image_w: 0,
+            image_h: 0,
+            s2: SjisString::from_str("0"),
+            index: 0,
+            s3: SjisString::default(),
+            u5: 3,
+        }
+    }
+}
+
 /// 新規の文字項目のフォント。本体（Ver.25）が新規に作る文字項目と同じ
 pub const DEFAULT_FACE: &str = "メイリオ";
 
@@ -376,7 +425,8 @@ pub enum Body {
     Picture(PictureBody),
     Caption(CaptionBody),
     CmValue(CmValueBody),
-    /// 種類 4・6・7・8・9（部品・参考図・図形）。サンプルに無く編集対象外なので、
+    Draft(DraftBody),
+    /// 種類 4・7・8・9（部品・図形）。サンプルに無く編集対象外なので、
     /// 読み込んだ本体のバイト列をそのまま保持して書き戻す。
     Passthrough(Vec<u8>),
 }

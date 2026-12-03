@@ -28,3 +28,6 @@ pub const ACCENT: Color32 = Color32::from_rgb(0x1f, 0x6f, 0xeb);
 const GUIDE: Color32 = Color32::from_rgb(0xe0, 0x3a, 0x8c);
 const PHOTO_FILL: Color32 = Color32::from_rgb(0xe9, 0xef, 0xf6);
 const PHOTO_EDGE: Color32 = Color32::from_rgb(0x8a, 0x9b, 0xb0);
+/// 参考図の下地と縁（本体のテンプレートのプレビューの灰色）
+const DRAFT_FILL: Color32 = Color32::from_rgb(0xc0, 0xc0, 0xc0);
+const DRAFT_EDGE: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);

@@ -14,6 +14,8 @@ pub enum Tool {
     Table,
     /// 施工管理値（種類 5, CCMValueObject）
     CmValue,
+    /// 参考図（種類 6, CDraftObject）
+    Draft,
 }
 
 /// 「表組の挿入」「表組の編集」で決めた内容。行を上から並べ、項目名の列は幅の `label_pct` %
@@ -51,6 +53,7 @@ impl Tool {
             Tool::Row => "項目の行（名＋値）",
             Tool::Table => "表組",
             Tool::CmValue => "施工管理値",
+            Tool::Draft => "参考図",
         }
     }
     pub fn hint(self) -> &'static str {
@@ -66,6 +69,9 @@ impl Tool {
                 "ドラッグした範囲に、決めた項目の表組を等分して置きます（クリックなら既定の大きさ）"
             }
             Tool::CmValue => "ドラッグして施工管理値の表（設計値・実測値など）を置きます",
+            Tool::Draft => {
+                "ドラッグして参考図の枠を置きます（アルバムで、参考図を結び付けた写真を貼ると入ります）"
+            }
         }
     }
 }
@@ -73,7 +79,7 @@ impl Tool {
 pub(super) fn default_size(tool: Tool, table: &TableSpec) -> (f64, f64) {
     let mm = |v: f64| v / MM_PER_INCH;
     match tool {
-        Tool::Picture => (mm(80.0), mm(60.0)),
+        Tool::Picture | Tool::Draft => (mm(80.0), mm(60.0)),
         Tool::Row => (mm(70.0), mm(5.0)),
         Tool::Table => (mm(70.0), mm(TABLE_ROW_MM * table.rows.len().max(1) as f64)),
         Tool::CmValue => (mm(70.0), mm(20.0)),
@@ -123,6 +129,9 @@ pub(super) fn place(
         }
         Tool::CmValue => {
             doc.add_cm_value(r);
+        }
+        Tool::Draft => {
+            doc.add_draft(r);
         }
         Tool::Select => {}
     }

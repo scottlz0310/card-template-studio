@@ -262,11 +262,51 @@ fn object_props(ui: &mut egui::Ui, doc: &mut Document, i: usize, focus_text: &mu
         }
         Body::Picture(_) => picture_props(ui, doc, i),
         Body::CmValue(_) => cm_value_props(ui, doc, i, focus_text),
+        Body::Draft(_) => draft_props(ui, doc, i),
         Body::Passthrough(_) => {
             section(ui, "保持のみ");
             ui.label("🔒 この図形・部品は、本体で作られたままのバイト列を保持して書き戻します。");
             ui.label("位置・大きさ・中身は変更できません（本体側で編集してください）。");
         }
+    }
+}
+
+fn draft_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
+    section(ui, "参考図");
+    ui.label(
+        "アルバムで、この枠のあるカードに参考図を結び付けた写真を貼ると、参考図が入ります。下の枚目は、本体のプレビューに「参考図 n枚目」と表示される値です（写真に複数の参考図を結び付けたとき、どの図が入るかは本体で未確認です）。",
+    );
+    edit(
+        doc,
+        &format!("draft-index-{i}"),
+        |d| draft_ref(d, i).index as u64 + 1,
+        |d, v| draft_mut(d, i).index = (v - 1) as u32,
+        |v| {
+            ui.horizontal(|ui| {
+                let label = ui.label("表示する参考図");
+                ui.add(
+                    egui::DragValue::new(v)
+                        .range(1..=u32::MAX as u64 + 1)
+                        .suffix(" 枚目"),
+                )
+                .labelled_by(label.id);
+            });
+        },
+    );
+    ui.label("「工事全体の参考図」はテンプレートに保存されません（本体がテンプレートの登録時に除きます）。");
+}
+
+fn draft_ref(doc: &Document, i: usize) -> &tpl::DraftBody {
+    match &doc.template.objects[i].body {
+        Body::Draft(d) => d,
+        _ => unreachable!("参考図ではない"),
+    }
+}
+
+fn draft_mut(doc: &mut Document, i: usize) -> &mut tpl::DraftBody {
+    match &mut doc.template.objects[i].body {
+        Body::Draft(d) => d,
+        _ => unreachable!("参考図ではない"),
     }
 }
 
@@ -1808,6 +1848,29 @@ mod tests {
         h.run();
         assert_eq!(caption_body(&h, 0).text.to_string_lossy(), "あい");
         assert!(h.query_by_label_contains("本体で扱えない文字").is_none());
+    }
+
+    #[test]
+    fn draft_properties_choose_which_drawing_to_show() {
+        let draft = Object::new(Body::Draft(tpl::DraftBody::default()), [0.5, 0.5, 2.5, 1.5]);
+        let mut h = harness(vec![draft], &[0]);
+        h.get_by_label_contains("工事全体の参考図");
+        h.get_all_by_role(egui::accesskit::Role::SpinButton)
+            .find(|n| n.value().is_some_and(|v| v.contains("1 枚目")))
+            .expect("表示する参考図の欄")
+            .click();
+        h.run();
+        // 編集中の欄（値は単位なしの「1」）に書き込む
+        h.get_all_by_role(egui::accesskit::Role::SpinButton)
+            .find(|n| n.value().as_deref() == Some("1"))
+            .expect("編集中の欄")
+            .type_text("3");
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(draft_ref(&h.state().doc, 0).index, 2);
+        // 「元に戻す」1 回で戻る
+        h.state_mut().doc.undo();
+        assert_eq!(draft_ref(&h.state().doc, 0).index, 0);
     }
 
     /// 文字サイズの欄に、値を入れる（クリックして、書き換えて、Enter）

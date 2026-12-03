@@ -741,6 +741,7 @@ fn rendering_covers_every_object_kind() {
         Object::new(Body::Caption(filled), [2.1, 0.1, 4.0, 0.4]),
         Object::new(Body::Caption(value), [4.1, 0.1, 5.0, 2.0]),
         locked([5.1, 0.1, 6.0, 1.0]),
+        Object::new(Body::Draft(tpl::DraftBody::default()), [0.1, 2.1, 2.0, 3.5]),
     ];
     let mut rig = Rig::new(objects);
     for sample in [false, true] {
@@ -777,6 +778,37 @@ fn picture_frames_draw_every_shape_and_border() {
     let mut rig = Rig::new(objects);
     rig.frame();
     assert_eq!(rig.doc.template.objects.len(), 12);
+}
+
+#[test]
+fn draft_label_is_clipped_to_its_frame() {
+    // 文字より細い枠でも、ラベルは枠の外（隣の部品の上）へはみ出さない
+    let frame = egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(30.0, 200.0));
+    let ctx = egui::Context::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let p = ui.ctx().layer_painter(egui::LayerId::background());
+        super::draw::draw_draft(&p, frame, &tpl::DraftBody::default());
+    });
+    // 描画先（GPU）が無いので、フォントのテクスチャ更新は捨てる
+    out.textures_delta.clear();
+    let texts: Vec<_> = out
+        .shapes
+        .iter()
+        .filter(|c| matches!(c.shape, egui::Shape::Text(_)))
+        .collect();
+    assert_eq!(texts.len(), 1);
+    assert!(
+        frame.contains_rect(texts[0].clip_rect),
+        "{:?}",
+        texts[0].clip_rect
+    );
+    let egui::Shape::Text(t) = &texts[0].shape else {
+        unreachable!()
+    };
+    assert!(
+        t.galley.rect.width() > frame.width(),
+        "はみ出す長さの文字で確かめる"
+    );
 }
 
 #[test]
@@ -1041,4 +1073,38 @@ fn place_cm_value_tool_uses_default_colors_and_roundtrips() {
     let bytes = doc.template.to_bytes();
     let parsed = Template::parse(&bytes).expect("roundtrip new CmValue");
     assert_eq!(parsed.objects[0], doc.template.objects[0]);
+}
+
+#[test]
+fn place_draft_tool_adds_a_draft_frame_that_roundtrips() {
+    let mut doc = Document::new(Template::default(), "draft-place", None);
+    let table = TableSpec::default();
+    // クリックなら既定の大きさ（写真枠と同じ 80 × 60 mm）
+    place(&mut doc, Tool::Draft, (0.5, 0.5), (0.5, 0.5), &table);
+    // ドラッグなら、その範囲
+    place(&mut doc, Tool::Draft, (1.0, 3.0), (3.0, 4.0), &table);
+    assert_eq!(doc.template.objects.len(), 2);
+    let first = &doc.template.objects[0];
+    assert_eq!(first.kind, tpl::KIND_DRAFT);
+    assert_eq!(first.tag_version, 1);
+    assert!(!first.is_passthrough());
+    assert_eq!(first.body, Body::Draft(tpl::DraftBody::default()));
+    let mm = |v: f64| v / tpl::MM_PER_INCH;
+    assert!((first.rect[2] - first.rect[0] - mm(80.0)).abs() < 1e-9);
+    assert!((first.rect[3] - first.rect[1] - mm(60.0)).abs() < 1e-9);
+    assert_eq!(doc.template.objects[1].rect, [1.0, 3.0, 3.0, 4.0]);
+    assert_eq!(doc.selection, [1].into());
+    let second = tpl::DraftBody {
+        index: 1,
+        ..tpl::DraftBody::default()
+    };
+    assert_eq!(super::draw::draft_label(&second), "参考図 2枚目");
+
+    let bytes = doc.template.to_bytes();
+    let parsed = Template::parse(&bytes).expect("roundtrip new draft");
+    assert_eq!(parsed.objects, doc.template.objects);
+
+    // 置いた 1 つは「元に戻す」1 回で消える
+    doc.undo();
+    assert_eq!(doc.template.objects.len(), 1);
 }

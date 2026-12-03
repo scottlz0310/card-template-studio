@@ -199,18 +199,33 @@ fn draw_object_bytes() -> Vec<u8> {
     (0..22).collect()
 }
 
-fn draft_bytes() -> Vec<u8> {
-    let mut w = Writer::default();
-    w.bytes(&[1; 40]);
-    w.cstring(&SjisString::from_str("参考図"));
-    w.cstring(&SjisString::from_str("a"));
-    w.bytes(&[2; 16]);
-    w.cstring(&SjisString::default());
-    w.bytes(&[3; 4]);
-    w.cstring(&SjisString::from_str("b"));
-    w.bytes(&[4; 4]);
-    w.out
+/// 参考図。意味の分からない値も保持して書き戻すことを確かめるため、既定値と違う値を入れる
+fn draft(tag_version: u8) -> Object {
+    let mut o = Object::new(
+        Body::Draft(DraftBody {
+            head: [1; 32],
+            u0: 2,
+            u1: 3,
+            s0: SjisString::from_str("参考図"),
+            s1: SjisString::from_str("a"),
+            u2: 4,
+            u3: 5,
+            image_w: 2000,
+            image_h: 800,
+            s2: SjisString::from_str("1"),
+            index: 6,
+            s3: SjisString::from_str("b"),
+            u5: 7,
+        }),
+        [0.0, 0.0, 1.0, 1.0],
+    );
+    o.tag_version = tag_version;
+    o
 }
+
+/// 実機（2026-12-04）で、写真に結び付けた 2000×800 の参考図をカードの左上に置き、
+/// テンプレートとして登録した TPL の参考図の部分（見出し 44 バイト + 本体 69 バイト）
+const REAL_DRAFT_OBJECT: &str = "4f424a31 06000000 00000000     0000000000000000 0000000000000000 f67abd5eafd71340 f0f7fbfd7ebfff3f     0000000000000000000000000000000000000000000000000000000000000000     00000000 00000000 00 00 00000000 00000000 d0070000 20030000 0130 00000000 00 03000000";
 
 fn cm_value(tag_version: u8) -> Object {
     let mut o = Object::new(
@@ -244,7 +259,7 @@ fn everything() -> Template {
     t.objects.push(cm_value(2));
     t.objects
         .push(passthrough(KIND_DRAW_OBJECT, draw_object_bytes(), 1));
-    t.objects.push(passthrough(KIND_DRAFT, draft_bytes(), 2));
+    t.objects.push(draft(2));
     t.objects
         .push(passthrough(KIND_RECT, rect_shape_bytes(1), 3));
     t.objects
@@ -452,7 +467,8 @@ fn object_versions_and_labels() {
             10,
             "部品",
         ),
-        (passthrough(KIND_DRAFT, draft_bytes(), 2), 11, "参考図"),
+        (draft(1), 10, "参考図"),
+        (draft(2), 11, "参考図"),
         (passthrough(KIND_RECT, rect_shape_bytes(0), 3), 12, "四角形"),
         (
             passthrough(KIND_RECT, rect_shape_bytes(1), 3),
@@ -562,6 +578,47 @@ fn shape_kinds() {
         assert_eq!(kind.label(), label);
     }
     assert_eq!(ShapeKind::Polygon.label(), "多角形");
+}
+
+#[test]
+fn real_draft_object_reads_and_writes_back_unchanged() {
+    let hex: String = REAL_DRAFT_OBJECT
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect();
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    assert_eq!(bytes.len(), 44 + 69);
+    let mut r = Reader::new(&bytes);
+    let o = codec::read_object(&mut r).expect("参考図を読める");
+    assert_eq!(r.pos, bytes.len());
+    assert_eq!(o.kind, KIND_DRAFT);
+    assert_eq!(o.tag_version, 1);
+    assert_eq!(o.link, 0);
+    let Body::Draft(d) = &o.body else {
+        panic!("参考図として読む");
+    };
+    assert_eq!((d.image_w, d.image_h), (2000, 800));
+    // 画像の大きさ以外は、新しく置く参考図の既定値と同じ
+    let defaults = DraftBody {
+        image_w: 2000,
+        image_h: 800,
+        ..DraftBody::default()
+    };
+    assert_eq!(d, &defaults);
+    assert!(!o.is_passthrough());
+    assert_eq!(o.kind_label(), "参考図");
+
+    let mut w = Writer::default();
+    codec::write_object(&mut w, &o);
+    assert_eq!(w.out, bytes);
+    // 新しく置く参考図も同じ見出しの版（OBJ1）
+    assert_eq!(
+        Object::new(Body::Draft(DraftBody::default()), [0.0; 4]).tag_version,
+        1
+    );
 }
 
 #[test]

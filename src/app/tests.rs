@@ -530,6 +530,8 @@ fn tool_keys_and_escape() {
         (Key::T, Tool::Label),
         (Key::D, Tool::Value),
         (Key::R, Tool::Row),
+        (Key::M, Tool::CmValue),
+        (Key::G, Tool::Draft),
         (Key::V, Tool::Select),
     ];
     let mut h = harness();
@@ -837,6 +839,9 @@ fn toolbar_tool_buttons_and_zoom() {
     h.get_by_label("🖼 写真枠").click();
     h.run();
     assert_eq!(app(&mut h).tool, Tool::Picture);
+    h.get_by_label("🗺 参考図").click();
+    h.run();
+    assert_eq!(app(&mut h).tool, Tool::Draft);
     let z = app(&mut h).view.zoom;
     h.get_by_label("＋").click();
     h.run();

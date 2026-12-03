@@ -63,12 +63,11 @@ pub fn show(
 
     // ----- 物の描画 -----
     let mut picture_no = 0;
-    for (i, o) in doc.template.objects.iter().enumerate() {
+    for o in &doc.template.objects {
         if o.kind == tpl::KIND_PICTURE {
             picture_no += 1;
         }
         draw_object(&clip, &xf, o, picture_no, view.sample_values);
-        let _ = i;
     }
 
     // ----- 入力 -----
