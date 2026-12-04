@@ -9,8 +9,8 @@ authors = ["scottlz0310 <scott.lz0310@gmail.com>"]
 readme = "README.md"
 
 [dependencies]
-eframe = { version = "0.37", features = ["persistence"] }
-egui = "0.37"
+eframe = { version = "0.38.0", features = ["persistence"] }
+egui = "0.38.0"
 encoding_rs = "0.8.44"
 rfd = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
@@ -24,4 +24,4 @@ winres = "0.1.12"
 opt-level = 3
 
 [dev-dependencies]
-egui_kittest = { version = "0.37", features = ["eframe"] }
+egui_kittest = { version = "0.38.0", features = ["eframe"] }
