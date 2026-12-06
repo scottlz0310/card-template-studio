@@ -26,9 +26,10 @@ impl StudioApp {
         }
         let img = shot.image.lock().unwrap().take();
         if let Some(img) = img {
-            let [w, h] = img.size;
+            let (w, h) = (img.width(), img.height());
             let mut rgba = Vec::with_capacity(w * h * 4);
-            for p in &img.pixels {
+            for &[r, g, b, a] in img.as_raw().as_chunks::<4>().0 {
+                let p = egui::Color32::from_rgba_premultiplied(r, g, b, a);
                 rgba.extend_from_slice(&p.to_srgba_unmultiplied());
             }
             if let Some(dir) = shot.path.parent() {
