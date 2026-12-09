@@ -182,6 +182,10 @@ fn place_creates_objects_per_tool() {
         (Tool::Label, 1, tpl::KIND_CAPTION),
         (Tool::Value, 1, tpl::KIND_CAPTION),
         (Tool::Row, 2, tpl::KIND_CAPTION),
+        (Tool::CmValue, 1, tpl::KIND_CM_VALUE),
+        (Tool::Draft, 1, tpl::KIND_DRAFT),
+        (Tool::Shape, 1, tpl::KIND_RECT),
+        (Tool::Pattern, 1, KIND_PICTURE),
         (Tool::Select, 0, 0),
     ];
     for (tool, count, kind) in cases {
@@ -259,12 +263,12 @@ fn pic(rect: [f64; 4]) -> Object {
 
 fn locked(rect: [f64; 4]) -> Object {
     Object {
-        tag_version: 3,
-        kind: tpl::KIND_RECT,
+        tag_version: 1,
+        kind: tpl::KIND_DRAW_OBJECT,
         link: 0,
         rect,
-        body: Body::Passthrough(vec![0; 81]),
-        trailer: Some(0),
+        body: Body::Passthrough(vec![0; 22]),
+        trailer: None,
     }
 }
 

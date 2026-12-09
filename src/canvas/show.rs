@@ -9,7 +9,7 @@ use super::view::*;
 use super::*;
 use crate::doc::Document;
 use crate::layout::card_frame;
-use crate::tpl::{self, MM_PER_INCH};
+use crate::tpl::MM_PER_INCH;
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 
 pub fn show(
@@ -64,7 +64,7 @@ pub fn show(
     // ----- 物の描画 -----
     let mut picture_no = 0;
     for o in &doc.template.objects {
-        if o.kind == tpl::KIND_PICTURE {
+        if o.is_photo_frame() {
             picture_no += 1;
         }
         draw_object(&clip, &xf, o, picture_no, view.sample_values);

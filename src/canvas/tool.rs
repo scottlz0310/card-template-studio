@@ -16,6 +16,10 @@ pub enum Tool {
     CmValue,
     /// 参考図（種類 6, CDraftObject）
     Draft,
+    /// 図形（種類 7・8: 四角・角丸・楕円・直線・矢印・雲マーク）
+    Shape,
+    /// パターン（種類 2 のパターンオブジェクト: 矢印・丸囲み）
+    Pattern,
 }
 
 /// 「表組の挿入」「表組の編集」で決めた内容。行を上から並べ、項目名の列は幅の `label_pct` %
@@ -54,6 +58,8 @@ impl Tool {
             Tool::Table => "表組",
             Tool::CmValue => "施工管理値",
             Tool::Draft => "参考図",
+            Tool::Shape => "図形",
+            Tool::Pattern => "パターン",
         }
     }
     pub fn hint(self) -> &'static str {
@@ -72,6 +78,8 @@ impl Tool {
             Tool::Draft => {
                 "ドラッグして参考図の枠を置きます（アルバムで、参考図を結び付けた写真を貼ると入ります）"
             }
+            Tool::Shape => "ドラッグして図形（四角・角丸・楕円・直線・矢印・雲マーク）を置きます",
+            Tool::Pattern => "ドラッグしてパターン（矢印・丸囲み）を置きます",
         }
     }
 }
@@ -83,6 +91,8 @@ pub(super) fn default_size(tool: Tool, table: &TableSpec) -> (f64, f64) {
         Tool::Row => (mm(70.0), mm(5.0)),
         Tool::Table => (mm(70.0), mm(TABLE_ROW_MM * table.rows.len().max(1) as f64)),
         Tool::CmValue => (mm(70.0), mm(20.0)),
+        Tool::Shape => (mm(30.0), mm(20.0)),
+        Tool::Pattern => (mm(25.0), mm(25.0)),
         _ => (mm(25.0), mm(5.0)),
     }
 }
@@ -132,6 +142,12 @@ pub(super) fn place(
         }
         Tool::Draft => {
             doc.add_draft(r);
+        }
+        Tool::Shape => {
+            doc.add_shape(crate::tpl::ShapeKind::Rectangle, r);
+        }
+        Tool::Pattern => {
+            doc.add_pattern(crate::tpl::PatternKind::Arrow1, 0, 0x0000_00ff, r);
         }
         Tool::Select => {}
     }

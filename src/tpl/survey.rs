@@ -131,7 +131,7 @@ fn survey_real_samples() {
                 Body::Caption(c) => survey_caption(&mut h, c),
                 Body::Picture(p) => survey_picture(&mut h, p),
                 Body::CmValue(c) => survey_cm(&mut h, c),
-                Body::Draft(_) | Body::Passthrough(_) => {}
+                Body::Draft(_) | Body::Shape(_) | Body::Poly(_) | Body::Passthrough(_) => {}
             }
         }
     }
@@ -187,7 +187,7 @@ fn list_enter_kind() {
                     fields.insert(c.field.to_string_lossy());
                 }
                 Body::CmValue(_) => cms += 1,
-                Body::Draft(_) | Body::Passthrough(_) => {}
+                Body::Draft(_) | Body::Shape(_) | Body::Poly(_) | Body::Passthrough(_) => {}
             }
         }
         let name = path.rsplit(['\\', '/']).next().unwrap_or(&path).to_string();

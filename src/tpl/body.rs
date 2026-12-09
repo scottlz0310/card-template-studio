@@ -163,7 +163,112 @@ impl PictureBorder {
     }
 }
 
+/// パターンオブジェクト（本体の「オブジェクト → パターンの追加…」）の種類。
+/// 種類 2（`CPictureObject`）の `frame_style` bit 8 (`0x0100`) が立ち、
+/// bit 20..23 が種類（0..=4）、bit 16..19 が向き（0..=15、22.5° 刻み）を表す（実機確認 #112）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatternKind {
+    Arrow1 = 0,
+    Arrow2 = 1,
+    Arrow3 = 2,
+    Arrow4 = 3,
+    Circle = 4,
+}
+
+impl PatternKind {
+    pub const ALL: [Self; 5] = [
+        Self::Arrow1,
+        Self::Arrow2,
+        Self::Arrow3,
+        Self::Arrow4,
+        Self::Circle,
+    ];
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Arrow2,
+            2 => Self::Arrow3,
+            3 => Self::Arrow4,
+            4 => Self::Circle,
+            _ => Self::Arrow1,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Arrow1 => "太矢印",
+            Self::Arrow2 => "中矢印",
+            Self::Arrow3 => "細矢印",
+            Self::Arrow4 => "極細矢印",
+            Self::Circle => "丸囲み",
+        }
+    }
+
+    pub fn file_prefix(self) -> &'static str {
+        match self {
+            Self::Arrow1 => "arw1",
+            Self::Arrow2 => "arw2",
+            Self::Arrow3 => "arw3",
+            Self::Arrow4 => "arw4",
+            Self::Circle => "maru",
+        }
+    }
+}
+
+/// パターンオブジェクトを示す `PictureBody::frame_style` のビット（bit 8）
+pub const PICTURE_PATTERN_FLAG: u32 = 0x0100;
+
+/// CALSMASTER Ver.25 既定の PATTERN フォルダ（新規パターン作成時の `c4` 用）
+const DEFAULT_PATTERN_DIR: &str =
+    "C:\\Program Files (x86)\\DATT JAPAN Inc\\現場編集長 CALSMASTER Ver.25\\PATTERN\\";
+
 impl PictureBody {
+    /// パターンオブジェクト（矢印・丸囲み）か（`frame_style` の bit 8 が立ち、`path` が非空）
+    pub fn is_pattern(&self) -> bool {
+        (self.frame_style & PICTURE_PATTERN_FLAG) != 0 && !self.path.is_empty()
+    }
+
+    /// パターンの種類（`is_pattern()` が偽なら `None`）
+    pub fn pattern_kind(&self) -> Option<PatternKind> {
+        self.is_pattern()
+            .then(|| PatternKind::from_u8(((self.frame_style >> 20) & 0x0f) as u8))
+    }
+
+    /// パターンの向き（0..=15、0 = 上向き、時計回りに 22.5° ずつ）
+    pub fn pattern_dir(&self) -> u8 {
+        ((self.frame_style >> 16) & 0x0f) as u8
+    }
+
+    /// 新しいパターンオブジェクトの本体を作る（実機 `E2E_112_pat1.TPL` と同じ既定値）
+    pub fn new_pattern(kind: PatternKind, dir: u8, color: u32) -> Self {
+        let mut body = Self {
+            cc: 0xffff_ffff,
+            d4: 256,
+            d8: 256,
+            border_color: color,
+            ..Self::default()
+        };
+        body.set_pattern(kind, dir);
+        body
+    }
+
+    /// パターンの種類・向きを更新し、`frame_style` / `path` / `c4` を同期する
+    pub fn set_pattern(&mut self, kind: PatternKind, dir: u8) {
+        let d = dir % 16;
+        self.frame_style = (self.frame_style & !0x00ff_0000)
+            | PICTURE_PATTERN_FLAG
+            | ((d as u32) << 16)
+            | ((kind as u32) << 20);
+        let file = format!("{}_{}.bmp", kind.file_prefix(), d + 1);
+        self.path = SjisString::from_str(&file);
+        let cur_c4 = self.c4.to_string_lossy();
+        let next_c4 = match cur_c4.rfind('\\') {
+            Some(pos) => format!("{}{}", &cur_c4[..=pos], file),
+            None => format!("{DEFAULT_PATTERN_DIR}{file}"),
+        };
+        self.c4 = SjisString::from_str(&next_c4);
+    }
+
     pub fn shape(&self) -> PictureShape {
         match self.frame_style & 0xf {
             1 => PictureShape::Rounded,
@@ -440,7 +545,11 @@ pub enum Body {
     Caption(CaptionBody),
     CmValue(CmValueBody),
     Draft(DraftBody),
-    /// 種類 4・7・8・9（部品・図形）。サンプルに無く編集対象外なので、
+    /// 種類 7（`CDrawRect`: 四角・角丸・楕円・直線・矢印）および種類 8（`CDrawPattern`: 雲マーク）
+    Shape(super::shape::ShapeBody),
+    /// 種類 9（`CDrawPoly`: 多角形）
+    Poly(super::shape::PolyBody),
+    /// 種類 4（`CDrawObject`）。本体 UI からの作成経路・バイト意味が未確定のため、
     /// 読み込んだ本体のバイト列をそのまま保持して書き戻す。
     Passthrough(Vec<u8>),
 }
