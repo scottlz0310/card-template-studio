@@ -203,7 +203,7 @@ pub struct CaptionBody {
     pub value: SjisString,
     /// データベースの項目名（"写真タイトル" など）
     pub field: SjisString,
-    /// +0x108（意味未確定。0/1。`is_value` が -1 の 14 件は 14 件とも -1）
+    /// +0x108: 0 = 写真情報（既定・是正前）, 1 = 是正後（#109）, -1 = 固定文字または工事情報（#18 / #110）
     pub t108: i32,
     /// +0x10c: 1 = 項目値（データを表示）, 0 = 項目名, -1 = 項目に結び付かない固定文字
     /// （実物 563 件で、-1 は 14 件すべて `field` が空・表示文字あり。実機でも固定文字として表示。#18 / #22）
@@ -235,6 +235,20 @@ impl CaptionBody {
     /// 項目値（データを表示する枠）か。`0`（項目名）と `-1`（固定文字）は表示文字を描く側
     pub fn is_value_cell(&self) -> bool {
         self.is_value == 1
+    }
+
+    /// 項目が工事情報かどうかで `t108` を揃える（#110）。
+    /// 工事情報は実機と同じ `-1`。写真情報（または空）は `-1` だったものだけ `0` に戻し、
+    /// 固定文字（`is_value == -1`）や是正後（`t108 == 1`）の値は壊さない。
+    pub fn sync_t108_for_field(&mut self, is_construction: bool) {
+        if self.is_value == -1 {
+            return;
+        }
+        if is_construction {
+            self.t108 = -1;
+        } else if self.t108 == -1 {
+            self.t108 = 0;
+        }
     }
 }
 

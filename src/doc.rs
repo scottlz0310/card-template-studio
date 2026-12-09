@@ -76,7 +76,7 @@ pub fn rows_for_fields(fields: &[&str], previous: &[TableRow]) -> Vec<TableRow> 
 /// 位置の比べ方の許容（インチ。0.025 mm）。端がぴったり接するだけなら、重なりとは見ない
 const ROW_BELOW_EPS: f64 = 0.001;
 
-/// 本体のサンプルで使われている項目名（データベースの項目）
+/// 本体のサンプルで使われている項目名（データベースの写真情報項目）
 pub const KNOWN_FIELDS: &[&str] = &[
     "写真タイトル",
     "撮影箇所",
@@ -95,6 +95,61 @@ pub const KNOWN_FIELDS: &[&str] = &[
     "写真-大分類",
     "写真区分",
 ];
+
+/// 本体の「オブジェクト → 工事情報の追加…」で選べる工事情報の項目名（CALSMASTER Ver.25 `dobokuR05.xml` の `工事情報1` 準拠）
+pub const CONSTRUCTION_FIELDS: &[&str] = &[
+    "工事名称",
+    "発注年度",
+    "工事番号",
+    "工事実績システム登録番号",
+    "工事分野",
+    "工事業種",
+    "工種1",
+    "工法型式1",
+    "工種2",
+    "工法型式2",
+    "工種3",
+    "工法型式3",
+    "工種4",
+    "工法型式4",
+    "工種5",
+    "工法型式5",
+    "住所コード1",
+    "住所1",
+    "住所コード2",
+    "住所2",
+    "住所コード3",
+    "住所3",
+    "住所コード4",
+    "住所4",
+    "住所コード5",
+    "住所5",
+    "工期開始日",
+    "工期終了日",
+    "工事内容",
+    "ICON対象",
+    "BIMCIM対象",
+    "測地系",
+    "西側境界座標経度",
+    "東側境界座標経度",
+    "北側境界座標緯度",
+    "南側境界座標緯度",
+    "発注者-大分類",
+    "発注者-中分類",
+    "発注者-小分類",
+    "発注者コード",
+    "工事担当課",
+    "受注者名",
+    "受注者コード",
+    "予備1",
+    "予備2",
+    "予備3",
+];
+
+/// 既知の工事情報項目か
+pub fn is_construction_field(field: &str) -> bool {
+    CONSTRUCTION_FIELDS.contains(&field)
+}
 
 /// 表組の行の標準の並び（実物のテンプレートの並びに合わせる）。「下に行を追加」で、次の項目をこの順で当てる。
 /// 最後の項目と、ここに無い項目は、同じ項目のまま（あとで選び直す）
@@ -165,7 +220,10 @@ pub fn next_row_field(field: &str) -> &str {
 /// 項目名（固定の文字）で「対応する項目」を変えたとき、表示する文字も連動してよいか。
 /// 空・変更前の項目名と一致・既知の項目名のいずれかであれば連動し、自由記入は保護する。
 pub fn label_text_follows_field(prev_text: &str, prev_field: &str) -> bool {
-    prev_text.is_empty() || prev_text == prev_field || KNOWN_FIELDS.contains(&prev_text)
+    prev_text.is_empty()
+        || prev_text == prev_field
+        || KNOWN_FIELDS.contains(&prev_text)
+        || is_construction_field(prev_text)
 }
 
 /// テンプレート名に使えない文字（本体の「テンプレート名に使用できない文字が含まれています」）
@@ -544,7 +602,7 @@ impl Document {
             }
             _ => None,
         });
-        let body = match template_caption {
+        let mut body = match template_caption {
             Some(c) => CaptionBody {
                 text: SjisString::from_str(text),
                 field: SjisString::from_str(field),
@@ -553,6 +611,7 @@ impl Document {
             },
             None => CaptionBody::new(text, field, is_value, 12),
         };
+        body.sync_t108_for_field(is_construction_field(field));
         let link = self.default_link();
         let i = self.push(Object::new(Body::Caption(body), rect));
         self.template.objects[i].link = link;
@@ -790,6 +849,7 @@ impl Document {
                 }
                 if field_changed {
                     c.field = SjisString::from_str(&row.field);
+                    c.sync_t108_for_field(is_construction_field(&row.field));
                 }
             }
             if let Body::Caption(c) = &mut r_obj.body {
@@ -798,6 +858,7 @@ impl Document {
                 }
                 if field_changed {
                     c.field = SjisString::from_str(&row.field);
+                    c.sync_t108_for_field(is_construction_field(&row.field));
                 }
             }
             let (ly, ry) = if keep_y {
@@ -3636,5 +3697,60 @@ mod tests {
     fn known_fields_are_unique() {
         let set: BTreeSet<_> = KNOWN_FIELDS.iter().collect();
         assert_eq!(set.len(), KNOWN_FIELDS.len());
+    }
+
+    #[test]
+    fn construction_fields_are_unique_and_disjoint_from_known() {
+        let set: BTreeSet<_> = CONSTRUCTION_FIELDS.iter().collect();
+        assert_eq!(set.len(), CONSTRUCTION_FIELDS.len());
+        for f in CONSTRUCTION_FIELDS {
+            assert!(
+                !KNOWN_FIELDS.contains(f),
+                "写真情報と工事情報で項目名が重複: {f}"
+            );
+            assert!(is_construction_field(f));
+        }
+        assert!(!is_construction_field("写真タイトル"));
+        assert!(label_text_follows_field("工事名称", ""));
+        assert!(!label_text_follows_field("自由見出し", ""));
+    }
+
+    #[test]
+    fn construction_field_sets_t108_minus_one_and_preserves_other_roles() {
+        let mut doc = Document::new(Template::default(), "test", None);
+        let i = doc.add_caption("", "工事名称", true, [0.1, 0.1, 2.0, 0.4]);
+        let Body::Caption(c) = &doc.template.objects[i].body else {
+            unreachable!();
+        };
+        assert_eq!(c.t108, -1);
+
+        let (li, vi) = doc.add_field_row("受注者名", (0.1, 0.5), 1.0, 2.0, 0.3);
+        for idx in [li, vi] {
+            let Body::Caption(c) = &doc.template.objects[idx].body else {
+                unreachable!();
+            };
+            assert_eq!(c.t108, -1);
+        }
+
+        // 工事情報の後に写真情報を追加しても、t108 は 0 に戻る
+        let pi = doc.add_caption("", "写真タイトル", true, [0.1, 1.0, 2.0, 1.3]);
+        let Body::Caption(pc) = &doc.template.objects[pi].body else {
+            unreachable!();
+        };
+        assert_eq!(pc.t108, 0);
+
+        // sync_t108_for_field は固定文字 (is_value=-1) と是正後 (t108=1) を壊さない
+        let mut fixed = CaptionBody::new("固定", "", false, 12);
+        fixed.is_value = -1;
+        fixed.t108 = -1;
+        fixed.sync_t108_for_field(false);
+        assert_eq!(fixed.t108, -1);
+
+        let mut after = CaptionBody::new("工種", "工種", false, 12);
+        after.t108 = 1;
+        after.sync_t108_for_field(false);
+        assert_eq!(after.t108, 1);
+        after.sync_t108_for_field(true);
+        assert_eq!(after.t108, -1);
     }
 }

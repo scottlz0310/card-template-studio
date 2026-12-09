@@ -1,6 +1,8 @@
 //! 右側のプロパティ欄。値を変えたら Document::checkpoint で「元に戻す」に積む。
 
-use crate::doc::{Document, KNOWN_FIELDS, label_text_follows_field};
+use crate::doc::{
+    CONSTRUCTION_FIELDS, Document, KNOWN_FIELDS, is_construction_field, label_text_follows_field,
+};
 use crate::layout::{self, card_frame};
 use crate::layout_picker;
 use crate::tpl::{self, Body, Fmt, MM_PER_INCH, SjisString, fmt_off};
@@ -15,6 +17,21 @@ pub const FACES: &[&str] = &[
     "ＭＳ Ｐ明朝",
     "ＭＳ 明朝",
 ];
+
+pub(crate) fn show_field_combo_items(ui: &mut egui::Ui, v: &mut String, include_none: bool) {
+    if include_none {
+        ui.selectable_value(v, String::new(), "（なし）");
+    }
+    ui.label(RichText::new("── 写真情報 ──").small().weak());
+    for f in KNOWN_FIELDS {
+        ui.selectable_value(v, (*f).to_string(), *f);
+    }
+    ui.separator();
+    ui.label(RichText::new("── 工事情報 ──").small().weak());
+    for f in CONSTRUCTION_FIELDS {
+        ui.selectable_value(v, (*f).to_string(), *f);
+    }
+}
 
 pub const FONT_SIZE_MIN: u16 = 4;
 pub const FONT_SIZE_MAX: u16 = 96;
@@ -778,6 +795,7 @@ fn caption_props(
             let prev_field = c.field.to_string_lossy();
             let prev_text = c.text.to_string_lossy();
             c.field = SjisString::from_str(&v);
+            c.sync_t108_for_field(is_construction_field(&v));
             if !c.is_value_cell()
                 && !v.is_empty()
                 && label_text_follows_field(&prev_text, &prev_field)
@@ -800,12 +818,7 @@ fn caption_props(
                         v.clone()
                     })
                     .show_ui(ui, |ui| {
-                        if !is_value {
-                            ui.selectable_value(v, String::new(), "（なし）");
-                        }
-                        for f in KNOWN_FIELDS {
-                            ui.selectable_value(v, (*f).to_string(), *f);
-                        }
+                        show_field_combo_items(ui, v, !is_value);
                     })
                     .response
                     .labelled_by(label.id);
@@ -2502,5 +2515,42 @@ mod tests {
             unreachable!()
         };
         assert_eq!(c_align.ext, Some((2, 1, vec![row])));
+    }
+
+    #[test]
+    fn selecting_construction_field_sets_t108_and_syncs_label() {
+        let mut h = harness(vec![caption("", "", false, 0.1)], &[0]);
+        // ドロップダウンに工事情報セクションと項目が表示される
+        h.get_by_label("対応する項目").click();
+        h.run();
+        assert!(h.query_by_label("── 工事情報 ──").is_some());
+        assert!(h.query_by_label("工事名称").is_some());
+        h.get_by_label("対応する項目").click();
+        h.run();
+
+        // 工事情報項目を直接入力すると、見出しが追従し t108 が -1 になる
+        h.get_by_role(egui::accesskit::Role::TextInput).focus();
+        h.run();
+        h.get_by_role(egui::accesskit::Role::TextInput)
+            .type_text("工事名称");
+        h.run();
+        let Body::Caption(c) = &h.state().doc.template.objects[0].body else {
+            unreachable!()
+        };
+        assert_eq!(c.field.to_string_lossy(), "工事名称");
+        assert_eq!(c.text.to_string_lossy(), "工事名称");
+        assert_eq!(c.t108, -1);
+
+        // 写真情報に戻すと t108 は 0 に戻る
+        h.get_by_label("対応する項目").click();
+        h.run();
+        h.get_by_label("撮影箇所").click();
+        h.run();
+        let Body::Caption(c2) = &h.state().doc.template.objects[0].body else {
+            unreachable!()
+        };
+        assert_eq!(c2.field.to_string_lossy(), "撮影箇所");
+        assert_eq!(c2.text.to_string_lossy(), "撮影箇所");
+        assert_eq!(c2.t108, 0);
     }
 }
