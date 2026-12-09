@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
 
 - 「ヘルプ」メニューに「バージョン情報…」モーダルを追加し、アプリ名・バージョン・ライセンス・リポジトリ URL を確認できるようにした（Closes #94）
@@ -137,7 +139,8 @@
 - 文字項目の「表示する文字」「項目名」に cp932 で表せない文字（絵文字など）を入力すると、`&#128512;` のような文字列に化けて警告も消えていたのを、入力を受け付けず警告を出すようにした（#16）。
 - プロパティ欄とダイアログの ComboBox・文字入力欄に、支援技術から見える名前（アクセシブルネーム）を付けた。画面操作のテストのアクセシビリティ検査を有効にし、新しい未対応が入らないようにした（#17）。
 
-[Unreleased]: https://github.com/scottlz0310/card-template-studio/compare/v0.1.6...HEAD
+[Unreleased]: https://github.com/scottlz0310/card-template-studio/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/scottlz0310/card-template-studio/compare/v0.1.6...v0.2.0
 [0.1.6]: https://github.com/scottlz0310/card-template-studio/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/scottlz0310/card-template-studio/compare/v0.1.4...v0.1.5
 [0.1.4]: https://github.com/scottlz0310/card-template-studio/compare/v0.1.3...v0.1.4
