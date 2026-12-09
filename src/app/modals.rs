@@ -383,9 +383,7 @@ fn field_rows_editor(
                         .width(200.0)
                         .selected_text(table_row.field.clone())
                         .show_ui(ui, |ui| {
-                            for f in doc::KNOWN_FIELDS {
-                                ui.selectable_value(&mut table_row.field, (*f).to_string(), *f);
-                            }
+                            crate::props::show_field_combo_items(ui, &mut table_row.field, false);
                         })
                         .response
                         .labelled_by(row.id);
