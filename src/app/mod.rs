@@ -77,6 +77,9 @@ enum Modal {
         region: doc::TableRegion,
         spec: TableSpec,
     },
+    BulkLabelRename {
+        rows: Vec<doc::BulkLabelRow>,
+    },
     About,
 }
 
@@ -256,6 +259,14 @@ impl StudioApp {
         if self.modal.is_none() {
             self.modal = Some(Modal::InsertTable {
                 spec: self.canvas.table.clone(),
+            });
+        }
+    }
+
+    pub(super) fn open_bulk_label_rename(&mut self) {
+        if self.modal.is_none() {
+            self.modal = Some(Modal::BulkLabelRename {
+                rows: self.doc.bulk_label_rows(),
             });
         }
     }

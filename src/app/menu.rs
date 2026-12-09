@@ -117,6 +117,9 @@ impl StudioApp {
                 if ui.button("表組の挿入…").clicked() {
                     self.open_insert_table();
                 }
+                if ui.button("項目名の一括変更…").clicked() {
+                    self.open_bulk_label_rename();
+                }
                 if ui
                     .add_enabled(any, egui::Button::new("削除").shortcut_text("Delete"))
                     .clicked()
