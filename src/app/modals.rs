@@ -261,34 +261,39 @@ impl StudioApp {
                                         } else {
                                             "表示する文字"
                                         };
-                                        crate::props::sjis_text_edit(
-                                            ui,
-                                            ("bulk-label", i),
-                                            &mut row.text,
-                                            |ui, v| {
-                                                ui.add(
-                                                    egui::TextEdit::singleline(v)
-                                                        .hint_text(hint)
-                                                        .desired_width(220.0),
-                                                )
-                                                .labelled_by(label.id)
-                                            },
-                                        );
+                                        ui.vertical(|ui| {
+                                            crate::props::sjis_text_edit(
+                                                ui,
+                                                ("bulk-label", i),
+                                                &mut row.text,
+                                                |ui, v| {
+                                                    ui.add(
+                                                        egui::TextEdit::singleline(v)
+                                                            .hint_text(hint)
+                                                            .desired_width(220.0),
+                                                    )
+                                                    .labelled_by(label.id)
+                                                },
+                                            );
+                                        });
                                         if row.text != before {
                                             row.edited = true;
                                         }
                                         let is_default = row.text == row.field
-                                            && (row.edited || row.initial.as_deref() == Some(row.field.as_str()));
+                                            && (row.edited
+                                                || row.initial.as_deref()
+                                                    == Some(row.field.as_str()));
                                         let reset = ui.add_enabled(
                                             !is_default,
                                             egui::Button::new("既定に戻す"),
                                         );
                                         let reset_clicked = reset.clicked();
                                         let reset_name = format!("{} を既定に戻す", row.field);
+                                        let reset_enabled = !is_default;
                                         reset.widget_info(move || {
                                             egui::WidgetInfo::labeled(
                                                 egui::Role::Button,
-                                                true,
+                                                reset_enabled,
                                                 reset_name.clone(),
                                             )
                                         });
