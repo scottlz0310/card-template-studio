@@ -99,7 +99,7 @@ fn color_button(ui: &mut egui::Ui, c: &mut u32) -> bool {
 
 /// cp932 で表せない文字（絵文字など）を受け付けない文字入力。そうした文字が入る変更は取り消し、
 /// その場に警告を出す（受け付けた後に別の文字列へ置き換えて黙って保存することはしない。#16）
-fn sjis_text_edit(
+pub(crate) fn sjis_text_edit(
     ui: &mut egui::Ui,
     id: (&'static str, usize),
     v: &mut String,

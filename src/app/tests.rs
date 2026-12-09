@@ -1516,3 +1516,58 @@ fn edit_table_modal_reports_stale_region_instead_of_applying() {
     assert!(matches!(h.state().modal, Some(Modal::Message { .. })));
     assert_eq!(app(&mut h).doc.template.objects.len(), 3);
 }
+
+#[test]
+fn bulk_label_rename_modal_renames_resets_and_undoes_in_one_step() {
+    let mut h = harness();
+    // 編集メニューから「項目名の一括変更…」を開く（既定テンプレートには工種・種別・細別・写真タイトル・撮影箇所がある）
+    h.get_by_label("編集").click();
+    h.run();
+    h.get_by_label("項目名の一括変更…").click();
+    h.run();
+    assert!(matches!(
+        h.state().modal,
+        Some(Modal::BulkLabelRename { .. })
+    ));
+
+    // 先頭行（「工種」）のテキスト欄を編集して適用
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "工種")
+        .focus();
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "工種")
+        .type_text("名");
+    h.run();
+    h.get_by_label("適用").click();
+    h.run();
+    assert!(h.state().modal.is_none());
+
+    let label_text = |doc: &Document, field: &str| {
+        doc.template
+            .objects
+            .iter()
+            .find_map(|o| match &o.body {
+                Body::Caption(c) if c.is_value == 0 && c.field.to_string_lossy() == field => {
+                    Some(c.text.to_string_lossy())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(label_text(&app(&mut h).doc, "工種"), "工種名");
+    assert_eq!(label_text(&app(&mut h).doc, "種別"), "種別");
+
+    // もう一度開いて「すべて既定に戻す」→「適用」で元に戻る
+    h.get_by_label("編集").click();
+    h.run();
+    h.get_by_label("項目名の一括変更…").click();
+    h.run();
+    h.get_by_label("すべて既定に戻す").click();
+    h.run();
+    h.get_by_label("適用").click();
+    h.run();
+    assert_eq!(label_text(&app(&mut h).doc, "工種"), "工種");
+
+    // Undo 1 回で変更直後（「工種名」）に戻る
+    app(&mut h).doc.undo();
+    assert_eq!(label_text(&app(&mut h).doc, "工種"), "工種名");
+}

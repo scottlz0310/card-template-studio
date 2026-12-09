@@ -228,6 +228,115 @@ impl StudioApp {
                     next = Some(Modal::EditTable { region, spec });
                 }
             }
+            Modal::BulkLabelRename { mut rows } => {
+                let mut apply = false;
+                egui::Modal::new(egui::Id::unique("bulk-label-rename")).show(ctx, |ui| {
+                    ui.set_width(500.0);
+                    ui.heading("項目名の一括変更");
+                    ui.label("対応する項目ごとの見出し文字をまとめて書き換えます（項目値や固定文字は変更しません。元に戻す 1 回で復元できます）。");
+                    ui.add_space(6.0);
+                    if rows.is_empty() {
+                        ui.label("対応する項目が設定された項目名（見出し）がありません。");
+                    } else {
+                        let max_height = (ctx.content_rect().height() - 230.0).clamp(120.0, 320.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("bulk-label-rows")
+                            .max_height(max_height)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                for (i, row) in rows.iter_mut().enumerate() {
+                                    ui.horizontal(|ui| {
+                                        let title = if row.count >= 2 {
+                                            format!("{}（{}件）", row.field, row.count)
+                                        } else {
+                                            row.field.clone()
+                                        };
+                                        let label = ui.add_sized(
+                                            [160.0, 20.0],
+                                            egui::Label::new(title).truncate(),
+                                        );
+                                        let before = row.text.clone();
+                                        let hint = if row.initial.is_none() && !row.edited {
+                                            "（混在）"
+                                        } else {
+                                            "表示する文字"
+                                        };
+                                        crate::props::sjis_text_edit(
+                                            ui,
+                                            ("bulk-label", i),
+                                            &mut row.text,
+                                            |ui, v| {
+                                                ui.add(
+                                                    egui::TextEdit::singleline(v)
+                                                        .hint_text(hint)
+                                                        .desired_width(220.0),
+                                                )
+                                                .labelled_by(label.id)
+                                            },
+                                        );
+                                        if row.text != before {
+                                            row.edited = true;
+                                        }
+                                        let is_default = row.text == row.field
+                                            && (row.edited || row.initial.as_deref() == Some(row.field.as_str()));
+                                        let reset = ui.add_enabled(
+                                            !is_default,
+                                            egui::Button::new("既定に戻す"),
+                                        );
+                                        let reset_clicked = reset.clicked();
+                                        let reset_name = format!("{} を既定に戻す", row.field);
+                                        reset.widget_info(move || {
+                                            egui::WidgetInfo::labeled(
+                                                egui::Role::Button,
+                                                true,
+                                                reset_name.clone(),
+                                            )
+                                        });
+                                        if reset_clicked {
+                                            row.text = row.field.clone();
+                                            row.edited = true;
+                                        }
+                                    });
+                                }
+                            });
+                    }
+                    ui.add_space(8.0);
+                    let any_resettable = rows.iter().any(|r| {
+                        !(r.text == r.field
+                            && (r.edited || r.initial.as_deref() == Some(r.field.as_str())))
+                    });
+                    let any_change = rows.iter().any(doc::BulkLabelRow::has_change);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(any_change, egui::Button::new("適用"))
+                            .clicked()
+                        {
+                            apply = true;
+                            keep = false;
+                        }
+                        if ui
+                            .add_enabled(any_resettable, egui::Button::new("すべて既定に戻す"))
+                            .clicked()
+                        {
+                            for r in &mut rows {
+                                r.text = r.field.clone();
+                                r.edited = true;
+                            }
+                        }
+                        if ui.button("やめる").clicked() {
+                            keep = false;
+                        }
+                    });
+                });
+                if apply {
+                    let updated = self.doc.apply_bulk_label_rename(&rows);
+                    if updated > 0 {
+                        self.toast(format!("項目名 {updated} 件を変更しました"), ctx);
+                    }
+                } else if keep {
+                    next = Some(Modal::BulkLabelRename { rows });
+                }
+            }
             Modal::Message { title, body } => {
                 egui::Modal::new(egui::Id::unique("msg")).show(ctx, |ui| {
                     ui.set_max_width(520.0);

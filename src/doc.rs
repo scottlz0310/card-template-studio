@@ -73,6 +73,28 @@ pub fn rows_for_fields(fields: &[&str], previous: &[TableRow]) -> Vec<TableRow> 
         .collect()
 }
 
+/// 「項目名の一括変更」モーダルの 1 行（同じ `field` を持つ項目名セルの集約）
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BulkLabelRow {
+    /// データベースの項目名（`CaptionBody::field`）
+    pub field: String,
+    /// この項目に対応する項目名セルの個数
+    pub count: usize,
+    /// 変更前の表示文字（全セルで一致していれば `Some`、混在していれば `None`）
+    pub initial: Option<String>,
+    /// 編集中の表示文字（混在時の初期値は空文字列）
+    pub text: String,
+    /// ユーザーがこの行を編集（または既定に戻す操作）したか
+    pub edited: bool,
+}
+
+impl BulkLabelRow {
+    /// この行に未適用の変更があるか
+    pub fn has_change(&self) -> bool {
+        self.edited && self.initial.as_deref() != Some(self.text.as_str())
+    }
+}
+
 /// 位置の比べ方の許容（インチ。0.025 mm）。端がぴったり接するだけなら、重なりとは見ない
 const ROW_BELOW_EPS: f64 = 0.001;
 
@@ -651,6 +673,82 @@ impl Document {
             );
         }
         self.selection = (start..self.template.objects.len()).collect();
+    }
+
+    /// 「項目名の一括変更」用の行一覧を作る。
+    /// 対象は `is_value == 0` かつ `field` が非空の項目名セルのみ（項目値・固定文字・自由文字は対象外）。
+    pub fn bulk_label_rows(&self) -> Vec<BulkLabelRow> {
+        let mut rows: Vec<BulkLabelRow> = Vec::new();
+        for o in &self.template.objects {
+            let Body::Caption(c) = &o.body else {
+                continue;
+            };
+            if c.is_value != 0 || c.field.is_empty() {
+                continue;
+            }
+            let field = c.field.to_string_lossy();
+            let text = c.text.to_string_lossy();
+            if let Some(row) = rows.iter_mut().find(|r| r.field == field) {
+                row.count += 1;
+                if row.initial.as_deref() != Some(text.as_str()) {
+                    row.initial = None;
+                    row.text.clear();
+                }
+            } else {
+                rows.push(BulkLabelRow {
+                    field,
+                    count: 1,
+                    initial: Some(text.clone()),
+                    text,
+                    edited: false,
+                });
+            }
+        }
+        rows
+    }
+
+    /// 「項目名の一括変更」を反映する。
+    /// `edited == true` の行について、実際に表示文字が変わる項目名セルだけを 1 回の Undo 段で更新する。
+    /// 未変更セルの CP932 バイト列は書き換えない。更新したセル数を返す。
+    pub fn apply_bulk_label_rename(&mut self, rows: &[BulkLabelRow]) -> usize {
+        let targets: std::collections::HashMap<&str, &str> = rows
+            .iter()
+            .filter(|r| r.has_change())
+            .map(|r| (r.field.as_str(), r.text.as_str()))
+            .collect();
+        if targets.is_empty() {
+            return 0;
+        }
+        let changes: Vec<(usize, &str)> = self
+            .template
+            .objects
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| {
+                let Body::Caption(c) = &o.body else {
+                    return None;
+                };
+                if c.is_value != 0 || c.field.is_empty() {
+                    return None;
+                }
+                let field = c.field.to_string_lossy();
+                let &new_text = targets.get(field.as_str())?;
+                if c.text.to_string_lossy() == new_text {
+                    return None;
+                }
+                Some((i, new_text))
+            })
+            .collect();
+        if changes.is_empty() {
+            return 0;
+        }
+        self.checkpoint(None);
+        for (i, new_text) in &changes {
+            if let Body::Caption(c) = &mut self.template.objects[*i].body {
+                c.text = SjisString::from_str(new_text);
+            }
+        }
+        changes.len()
     }
 
     /// `target_idx` が 2 行以上連続する表組（項目名＋項目値ペアの連続行）の一部であれば、その範囲と構成を返す。
@@ -3752,5 +3850,64 @@ mod tests {
         assert_eq!(after.t108, 1);
         after.sync_t108_for_field(true);
         assert_eq!(after.t108, -1);
+    }
+
+    #[test]
+    fn bulk_label_rename_groups_skips_non_labels_handles_mixed_and_undoes_once() {
+        let mut doc = Document::new(Template::default(), "bulk", None);
+        // 項目名セル（同じ field が 2 つ、異なる text で混在）
+        let l1 = doc.add_caption("工種", "工種", false, [0.1, 0.1, 1.0, 0.4]);
+        let l2 = doc.add_caption("工　種", "工種", false, [0.1, 0.5, 1.0, 0.8]);
+        // 項目値セル（対象外）
+        let v1 = doc.add_caption("", "工種", true, [1.0, 0.1, 2.0, 0.4]);
+        // 揃っている別項目
+        let l3 = doc.add_caption("撮影日", "撮影年月日", false, [0.1, 0.9, 1.0, 1.2]);
+        // 固定文字 (is_value=-1) と自由文字 (field="") は対象外
+        let fixed_idx = doc.add_caption("固定見出し", "", false, [0.1, 1.3, 1.0, 1.6]);
+        if let Body::Caption(c) = &mut doc.template.objects[fixed_idx].body {
+            c.is_value = -1;
+            c.field = SjisString::from_str("工種");
+        }
+        let free_idx = doc.add_caption("メモ", "", false, [0.1, 1.7, 1.0, 2.0]);
+
+        let mut rows = doc.bulk_label_rows();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].field, "工種");
+        assert_eq!(rows[0].count, 2);
+        assert_eq!(rows[0].initial, None);
+        assert_eq!(rows[0].text, "");
+        assert_eq!(rows[1].field, "撮影年月日");
+        assert_eq!(rows[1].count, 1);
+        assert_eq!(rows[1].initial.as_deref(), Some("撮影日"));
+
+        // 未編集のまま適用しても何も変わらない（Undo 履歴も増えない）
+        let undo_before = doc.can_undo();
+        assert_eq!(doc.apply_bulk_label_rename(&rows), 0);
+        assert_eq!(doc.can_undo(), undo_before);
+
+        // 混在している「工種」を「工種名」へ、「撮影年月日」を既定値へ一括変更
+        rows[0].text = "工種名".into();
+        rows[0].edited = true;
+        rows[1].text = "撮影年月日".into();
+        rows[1].edited = true;
+        assert_eq!(doc.apply_bulk_label_rename(&rows), 3);
+
+        let text_of = |d: &Document, idx: usize| match &d.template.objects[idx].body {
+            Body::Caption(c) => c.text.to_string_lossy(),
+            _ => unreachable!(),
+        };
+        assert_eq!(text_of(&doc, l1), "工種名");
+        assert_eq!(text_of(&doc, l2), "工種名");
+        assert_eq!(text_of(&doc, l3), "撮影年月日");
+        // 対象外は不変
+        assert_eq!(text_of(&doc, v1), "");
+        assert_eq!(text_of(&doc, fixed_idx), "固定見出し");
+        assert_eq!(text_of(&doc, free_idx), "メモ");
+
+        // Undo 1 回ですべて元に戻る
+        doc.undo();
+        assert_eq!(text_of(&doc, l1), "工種");
+        assert_eq!(text_of(&doc, l2), "工　種");
+        assert_eq!(text_of(&doc, l3), "撮影日");
     }
 }
