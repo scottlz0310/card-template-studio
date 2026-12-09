@@ -220,7 +220,10 @@ pub fn next_row_field(field: &str) -> &str {
 /// 項目名（固定の文字）で「対応する項目」を変えたとき、表示する文字も連動してよいか。
 /// 空・変更前の項目名と一致・既知の項目名のいずれかであれば連動し、自由記入は保護する。
 pub fn label_text_follows_field(prev_text: &str, prev_field: &str) -> bool {
-    prev_text.is_empty() || prev_text == prev_field || KNOWN_FIELDS.contains(&prev_text)
+    prev_text.is_empty()
+        || prev_text == prev_field
+        || KNOWN_FIELDS.contains(&prev_text)
+        || is_construction_field(prev_text)
 }
 
 /// テンプレート名に使えない文字（本体の「テンプレート名に使用できない文字が含まれています」）
@@ -3708,6 +3711,8 @@ mod tests {
             assert!(is_construction_field(f));
         }
         assert!(!is_construction_field("写真タイトル"));
+        assert!(label_text_follows_field("工事名称", ""));
+        assert!(!label_text_follows_field("自由見出し", ""));
     }
 
     #[test]

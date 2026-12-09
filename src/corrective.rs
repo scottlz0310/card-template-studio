@@ -155,6 +155,7 @@ pub fn corrective_template(
                 let text = if is_value { "" } else { f.as_str() };
                 let mut body = CaptionBody::new(text, f, is_value, FONT_SIZE_PT);
                 body.t108 = side as i32;
+                body.sync_t108_for_field(crate::doc::is_construction_field(f));
                 let mut o = Object::new(Body::Caption(body), [x0, y, x1, y + ROW_HEIGHT]);
                 o.link = side as u32 + 1;
                 objects.push(o);
@@ -386,5 +387,33 @@ mod tests {
         assert_eq!(s.reserved_rows(), 2);
         let t = s.template(Header::default()).unwrap();
         assert_eq!(t.objects.len(), 2 + 2 * 2 * 2);
+    }
+
+    #[test]
+    fn corrective_template_sets_t108_minus_one_for_construction_fields() {
+        let before = fields(&["工事名称", "工種"]);
+        let after = fields(&["受注者名", "種別"]);
+        let t = corrective_template(Header::default(), &before, &after, 2).unwrap();
+        let captions: Vec<_> = t
+            .objects
+            .iter()
+            .filter_map(|o| match &o.body {
+                Body::Caption(c) => Some((c.field.to_string_lossy(), c.t108)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            captions,
+            vec![
+                ("工事名称".into(), -1),
+                ("工事名称".into(), -1),
+                ("工種".into(), 0),
+                ("工種".into(), 0),
+                ("受注者名".into(), -1),
+                ("受注者名".into(), -1),
+                ("種別".into(), 1),
+                ("種別".into(), 1),
+            ]
+        );
     }
 }
