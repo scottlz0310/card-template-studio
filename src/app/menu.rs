@@ -120,6 +120,15 @@ impl StudioApp {
                 if ui.button("項目名の一括変更…").clicked() {
                     self.open_bulk_label_rename();
                 }
+                if ui.button("多角形を追加").clicked() {
+                    let frame = crate::layout::card_frame(&self.doc.template);
+                    let w = (30.0 * MM).min(frame.width * 0.5);
+                    let h = (25.0 * MM).min(frame.height * 0.5);
+                    let x0 = (frame.width - w) * 0.5;
+                    let y0 = (frame.height - h) * 0.5;
+                    self.doc
+                        .add_shape(crate::tpl::ShapeKind::Polygon, [x0, y0, x0 + w, y0 + h]);
+                }
                 if ui
                     .add_enabled(any, egui::Button::new("削除").shortcut_text("Delete"))
                     .clicked()
@@ -268,6 +277,8 @@ impl StudioApp {
                 (Tool::Row, "☰", "R"),
                 (Tool::CmValue, "⊞", "M"),
                 (Tool::Draft, "🗺", "G"),
+                (Tool::Shape, "◇", "S"),
+                (Tool::Pattern, "⬆", "Y"),
             ] {
                 let selected = self.tool == t;
                 let text = RichText::new(format!("{icon} {}", t.label())).color(if selected { Color32::WHITE } else { ui.visuals().text_color() });

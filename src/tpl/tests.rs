@@ -260,14 +260,23 @@ fn everything() -> Template {
     t.objects
         .push(passthrough(KIND_DRAW_OBJECT, draw_object_bytes(), 1));
     t.objects.push(draft(2));
-    t.objects
-        .push(passthrough(KIND_RECT, rect_shape_bytes(1), 3));
-    t.objects
-        .push(passthrough(KIND_PATTERN, pattern_bytes(), 3));
-    t.objects.push(passthrough(
-        KIND_POLY,
-        poly_bytes(&[(0.0, 0.0), (1.0, 0.5), (0.5, 1.0)]),
-        3,
+    t.objects.push(Object::new(
+        Body::Shape(ShapeBody::new(ShapeKind::RoundRect)),
+        [0.0, 0.0, 1.0, 1.0],
+    ));
+    t.objects.push(Object::new(
+        Body::Shape(ShapeBody::new(ShapeKind::Cloud)),
+        [0.0, 0.0, 1.0, 1.0],
+    ));
+    t.objects.push(Object::new(
+        Body::Poly(PolyBody {
+            base: DrawBase {
+                raw_98: 1,
+                ..DrawBase::default()
+            },
+            points: vec![(0.0, 0.0), (1.0, 0.5), (0.5, 1.0)],
+        }),
+        [0.0, 0.0, 1.0, 1.0],
     ));
     t
 }
@@ -469,21 +478,52 @@ fn object_versions_and_labels() {
         ),
         (draft(1), 10, "参考図"),
         (draft(2), 11, "参考図"),
-        (passthrough(KIND_RECT, rect_shape_bytes(0), 3), 12, "四角形"),
         (
-            passthrough(KIND_RECT, rect_shape_bytes(1), 3),
+            Object::new(Body::Shape(ShapeBody::new(ShapeKind::Rectangle)), [0.0; 4]),
+            12,
+            "四角形",
+        ),
+        (
+            Object::new(Body::Shape(ShapeBody::new(ShapeKind::RoundRect)), [0.0; 4]),
             12,
             "角丸四角形",
         ),
-        (passthrough(KIND_RECT, rect_shape_bytes(2), 3), 12, "楕円"),
-        (passthrough(KIND_RECT, rect_shape_bytes(3), 3), 12, "直線"),
-        (passthrough(KIND_RECT, rect_shape_bytes(4), 3), 12, "矢印"),
         (
-            passthrough(KIND_POLY, poly_bytes(&[(0.0, 0.0)]), 3),
+            Object::new(Body::Shape(ShapeBody::new(ShapeKind::Ellipse)), [0.0; 4]),
+            12,
+            "楕円",
+        ),
+        (
+            Object::new(Body::Shape(ShapeBody::new(ShapeKind::Line)), [0.0; 4]),
+            12,
+            "直線",
+        ),
+        (
+            Object::new(Body::Shape(ShapeBody::new(ShapeKind::Arrow)), [0.0; 4]),
+            12,
+            "矢印",
+        ),
+        (
+            Object::new(Body::Shape(ShapeBody::new(ShapeKind::Cloud)), [0.0; 4]),
+            12,
+            "雲マーク",
+        ),
+        (
+            Object::new(
+                Body::Poly(PolyBody::triangle_in([0.0, 0.0, 1.0, 1.0])),
+                [0.0, 0.0, 1.0, 1.0],
+            ),
             12,
             "多角形",
         ),
-        (passthrough(KIND_PATTERN, vec![0; 3], 3), 12, "図形"),
+        (
+            Object::new(
+                Body::Picture(PictureBody::new_pattern(PatternKind::Arrow1, 0, 0xff)),
+                [0.0, 0.0, 1.0, 1.0],
+            ),
+            10,
+            "パターン",
+        ),
     ];
     for (o, version, label) in &cases {
         assert_eq!(o.object_version(), *version, "{label}");
@@ -529,36 +569,49 @@ fn is_value_cell_only_for_one_and_minus_one_roundtrips() {
 }
 
 #[test]
-fn shape_view_reads_geometry_of_passthrough_shapes() {
-    let rect = passthrough(KIND_RECT, rect_shape_bytes(1), 3);
+fn shape_view_reads_geometry_of_shapes_and_polys() {
+    let mut rect_tpl = Template::default();
+    rect_tpl
+        .objects
+        .push(passthrough(KIND_RECT, rect_shape_bytes(1), 3));
+    let rect = Template::parse(&rect_tpl.to_bytes())
+        .unwrap()
+        .objects
+        .remove(0);
     let v = rect.shape_view().unwrap();
     assert_eq!(v.shape, ShapeKind::RoundRect);
     assert_eq!(v.round, (0.3, 0.3));
     assert_eq!(v.base.brush_color, 0x00ffcc);
     assert!(v.points.is_empty());
 
-    let pattern = passthrough(KIND_PATTERN, pattern_bytes(), 3);
-    assert_eq!(pattern.shape_view().unwrap().shape, ShapeKind::Ellipse);
+    let mut pat_tpl = Template::default();
+    pat_tpl
+        .objects
+        .push(passthrough(KIND_PATTERN, pattern_bytes(), 3));
+    let pattern = Template::parse(&pat_tpl.to_bytes())
+        .unwrap()
+        .objects
+        .remove(0);
+    assert_eq!(pattern.shape_view().unwrap().shape, ShapeKind::Cloud);
 
     let pts = [(0.0, 0.0), (1.0, 0.5), (0.5, 1.0)];
-    let poly = passthrough(KIND_POLY, poly_bytes(&pts), 3);
+    let mut poly_tpl = Template::default();
+    poly_tpl
+        .objects
+        .push(passthrough(KIND_POLY, poly_bytes(&pts), 3));
+    let poly = Template::parse(&poly_tpl.to_bytes())
+        .unwrap()
+        .objects
+        .remove(0);
     let v = poly.shape_view().unwrap();
     assert_eq!(v.shape, ShapeKind::Polygon);
     assert_eq!(v.points, pts);
 
-    // 図形でないもの・読めないものは None
+    // 図形でないものは None
     assert!(
         passthrough(KIND_DRAW_OBJECT, draw_object_bytes(), 1)
             .shape_view()
             .is_none()
-    );
-    assert!(passthrough(KIND_RECT, vec![0; 3], 3).shape_view().is_none());
-    assert!(
-        passthrough(KIND_POLY, poly_bytes(&[]), 3)
-            .shape_view()
-            .unwrap()
-            .points
-            .is_empty()
     );
     assert!(sample().objects[0].shape_view().is_none());
 }
@@ -975,4 +1028,97 @@ fn cm_value_layout_conversion_and_roundtrip_preserve_other_fields() {
     let mut expected = orig;
     expected.layout = 2;
     assert_eq!(*after, expected);
+}
+
+#[test]
+fn pattern_object_roundtrips_and_matches_real_app_bits() {
+    // 実機 E2E_112_shapes2.TPL のパターン 2 件と同じビット配置
+    let arw = PictureBody::new_pattern(PatternKind::Arrow1, 0, 0x0000_00ff);
+    assert!(arw.is_pattern());
+    assert_eq!(arw.frame_style, 0x0000_0100);
+    assert_eq!(arw.path.to_string_lossy(), "arw1_1.bmp");
+    assert_eq!((arw.cc, arw.d4, arw.d8), (0xffff_ffff, 256, 256));
+
+    let mut maru = PictureBody::new_pattern(PatternKind::Circle, 1, 0x0000_00ff);
+    assert_eq!(maru.frame_style, 0x0041_0100);
+    assert_eq!(maru.path.to_string_lossy(), "maru_2.bmp");
+    // 既存の c4 ディレクトリを保ってファイル名だけ差し替える
+    maru.c4 = SjisString::from_str("D:\\Custom\\PATTERN\\maru_2.bmp");
+    maru.set_pattern(PatternKind::Arrow3, 15);
+    assert_eq!(maru.frame_style, 0x002f_0100);
+    assert_eq!(maru.path.to_string_lossy(), "arw3_16.bmp");
+    assert_eq!(
+        maru.c4.to_string_lossy(),
+        "D:\\Custom\\PATTERN\\arw3_16.bmp"
+    );
+
+    // bit 8 が立っていても path が空なら通常の写真枠（過去実験 0x111 との整合）
+    let photo_with_bit8 = PictureBody {
+        frame_style: 0x0111,
+        ..PictureBody::default()
+    };
+    assert!(!photo_with_bit8.is_pattern());
+
+    let mut t = Template::default();
+    t.objects
+        .push(Object::new(Body::Picture(arw), [0.0, 0.0, 2.0, 2.0]));
+    t.objects
+        .push(Object::new(Body::Picture(maru), [2.0, 0.0, 4.0, 2.0]));
+    let bytes = t.to_bytes();
+    let back = Template::parse(&bytes).unwrap();
+    assert_eq!(back, t);
+    assert_eq!(back.to_bytes(), bytes);
+}
+
+#[test]
+fn shape_and_poly_roundtrip_and_poly_follows_rect_transforms() {
+    let mut t = Template::default();
+    for &kind in ShapeKind::EDITABLE_SHAPES {
+        let mut s = ShapeBody::new(kind);
+        s.base.pen_width = 4;
+        s.base.pen_width_y = 4;
+        s.base.brush = 1;
+        t.objects
+            .push(Object::new(Body::Shape(s), [0.5, 0.5, 1.5, 1.5]));
+    }
+    let mut poly = Object::new(
+        Body::Poly(PolyBody::triangle_in([1.0, 1.0, 3.0, 3.0])),
+        [1.0, 1.0, 3.0, 3.0],
+    );
+    poly.translate(1.0, 0.5);
+    assert_eq!(poly.rect, [2.0, 1.5, 4.0, 3.5]);
+    let Body::Poly(pb) = &poly.body else {
+        unreachable!()
+    };
+    assert_eq!(pb.points, vec![(3.0, 1.5), (4.0, 3.5), (2.0, 3.5)]);
+
+    poly.set_rect([2.0, 1.5, 6.0, 5.5]);
+    let Body::Poly(pb2) = &poly.body else {
+        unreachable!()
+    };
+    assert_eq!(pb2.points, vec![(4.0, 1.5), (6.0, 5.5), (2.0, 5.5)]);
+
+    // 反転した rect（l > r, t > b）を持つ多角形へ正規化済み矩形を渡しても頂点が鏡像反転しない
+    let mut rev_poly = Object::new(
+        Body::Poly(PolyBody {
+            base: DrawBase {
+                raw_98: 1,
+                ..DrawBase::default()
+            },
+            points: vec![(1.0, 1.0), (3.0, 1.5), (1.5, 3.0)],
+        }),
+        [3.0, 3.0, 1.0, 1.0],
+    );
+    rev_poly.set_rect([1.0, 1.0, 3.0, 3.0]);
+    let Body::Poly(rpb) = &rev_poly.body else {
+        unreachable!()
+    };
+    assert_eq!(rpb.points, vec![(1.0, 1.0), (3.0, 1.5), (1.5, 3.0)]);
+
+    t.objects.push(poly);
+    let bytes = t.to_bytes();
+    let back = Template::parse(&bytes).unwrap();
+    assert_eq!(back.header.sub_version, 4);
+    assert_eq!(back.objects, t.objects);
+    assert_eq!(back.to_bytes(), bytes);
 }

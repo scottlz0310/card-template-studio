@@ -254,7 +254,7 @@ fn geometry(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
         if changed {
             doc.checkpoint(Some(&format!("geom-{i}")));
             let min = 1.0 / MM_PER_INCH;
-            doc.template.objects[i].rect = [x, y, x + w.max(min), y + h.max(min)];
+            doc.template.objects[i].set_rect([x, y, x + w.max(min), y + h.max(min)]);
         }
     });
 }
@@ -270,20 +270,255 @@ fn object_props(ui: &mut egui::Ui, doc: &mut Document, i: usize, focus_text: &mu
         .template
         .objects
         .iter()
-        .filter(|o| o.kind == tpl::KIND_PICTURE)
+        .filter(|o| o.is_photo_frame())
         .count() as u32;
     match &doc.template.objects[i].body {
         Body::Caption(_) => {
             caption_props(ui, doc, i, pictures, focus_text);
             add_row_button(ui, doc);
         }
+        Body::Picture(p) if p.is_pattern() => pattern_props(ui, doc, i),
         Body::Picture(_) => picture_props(ui, doc, i),
         Body::CmValue(_) => cm_value_props(ui, doc, i, focus_text),
         Body::Draft(_) => draft_props(ui, doc, i),
+        Body::Shape(_) => shape_props(ui, doc, i),
+        Body::Poly(_) => poly_props(ui, doc, i),
         Body::Passthrough(_) => {
             section(ui, "保持のみ");
-            ui.label("🔒 この図形・部品は、本体で作られたままのバイト列を保持して書き戻します。");
+            ui.label("🔒 この部品は、本体で作られたままのバイト列を保持して書き戻します。");
             ui.label("位置・大きさ・中身は変更できません（本体側で編集してください）。");
+        }
+    }
+}
+
+fn pattern_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
+    section(ui, "パターン");
+    edit(
+        doc,
+        &format!("pat-kind-{i}"),
+        |d| {
+            picture_ref(d, i)
+                .pattern_kind()
+                .unwrap_or(tpl::PatternKind::Arrow1)
+        },
+        |d, v| {
+            let p = picture_mut(d, i);
+            let dir = p.pattern_dir();
+            p.set_pattern(v, dir);
+        },
+        |v| {
+            ui.horizontal(|ui| {
+                let label = ui.label("種類");
+                egui::ComboBox::from_id_salt(("pat-kind", i))
+                    .selected_text(v.label())
+                    .show_ui(ui, |ui| {
+                        for k in tpl::PatternKind::ALL {
+                            ui.selectable_value(v, k, k.label());
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+            });
+        },
+    );
+    let dir = picture_ref(doc, i).pattern_dir();
+    ui.horizontal(|ui| {
+        ui.label(format!("向き（{:.1}°）", dir as f32 * 22.5));
+        if ui.button("左回転").clicked() {
+            doc.checkpoint(Some(&format!("pat-dir-{i}")));
+            let p = picture_mut(doc, i);
+            let kind = p.pattern_kind().unwrap_or(tpl::PatternKind::Arrow1);
+            p.set_pattern(kind, (dir + 15) % 16);
+        }
+        if ui.button("右回転").clicked() {
+            doc.checkpoint(Some(&format!("pat-dir-{i}")));
+            let p = picture_mut(doc, i);
+            let kind = p.pattern_kind().unwrap_or(tpl::PatternKind::Arrow1);
+            p.set_pattern(kind, (dir + 1) % 16);
+        }
+    });
+    edit(
+        doc,
+        &format!("pat-col-{i}"),
+        |d| picture_ref(d, i).border_color,
+        |d, v| picture_mut(d, i).border_color = v,
+        |v| {
+            ui.horizontal(|ui| {
+                ui.label("表示色");
+                color_button(ui, v);
+            });
+        },
+    );
+}
+
+fn shape_ref(doc: &Document, i: usize) -> &tpl::ShapeBody {
+    match &doc.template.objects[i].body {
+        Body::Shape(s) => s,
+        _ => unreachable!("図形ではない"),
+    }
+}
+
+fn shape_mut(doc: &mut Document, i: usize) -> &mut tpl::ShapeBody {
+    match &mut doc.template.objects[i].body {
+        Body::Shape(s) => s,
+        _ => unreachable!("図形ではない"),
+    }
+}
+
+fn poly_ref(doc: &Document, i: usize) -> &tpl::PolyBody {
+    match &doc.template.objects[i].body {
+        Body::Poly(p) => p,
+        _ => unreachable!("多角形ではない"),
+    }
+}
+
+fn draw_base_ref(doc: &Document, i: usize) -> &tpl::DrawBase {
+    match &doc.template.objects[i].body {
+        Body::Shape(s) => &s.base,
+        Body::Poly(p) => &p.base,
+        _ => unreachable!("図形ではない"),
+    }
+}
+
+fn draw_base_mut(doc: &mut Document, i: usize) -> &mut tpl::DrawBase {
+    match &mut doc.template.objects[i].body {
+        Body::Shape(s) => &mut s.base,
+        Body::Poly(p) => &mut p.base,
+        _ => unreachable!("図形ではない"),
+    }
+}
+
+fn shape_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
+    section(ui, "図形");
+    edit(
+        doc,
+        &format!("shape-kind-{i}"),
+        |d| shape_ref(d, i).shape_kind(),
+        |d, v| d.template.objects[i].set_shape_kind(v),
+        |v| {
+            ui.horizontal(|ui| {
+                let label = ui.label("形");
+                egui::ComboBox::from_id_salt(("shape-kind", i))
+                    .selected_text(v.label())
+                    .show_ui(ui, |ui| {
+                        for &k in tpl::ShapeKind::EDITABLE_SHAPES {
+                            ui.selectable_value(v, k, k.label());
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+            });
+        },
+    );
+    let kind = shape_ref(doc, i).shape_kind();
+    draw_base_props(ui, doc, i, kind.supports_fill());
+    if kind == tpl::ShapeKind::RoundRect {
+        section(ui, "角丸");
+        let cur = shape_ref(doc, i).round.0;
+        let mut pct = (cur * 100.0).round();
+        ui.horizontal(|ui| {
+            let label = ui.label("角丸の割合");
+            let r = ui
+                .add(
+                    egui::DragValue::new(&mut pct)
+                        .range(0.0..=100.0)
+                        .suffix(" %"),
+                )
+                .labelled_by(label.id);
+            if r.changed() {
+                doc.checkpoint(Some(&format!("shape-round-{i}")));
+                let ratio = (pct / 100.0).clamp(0.0, 1.0);
+                shape_mut(doc, i).round = (ratio, ratio);
+            }
+        });
+    }
+}
+
+fn poly_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
+    section(ui, "多角形");
+    let count = poly_ref(doc, i).points.len();
+    ui.label(format!(
+        "頂点数: {count} 点（ドラッグ移動・リサイズで頂点も追従します）"
+    ));
+    draw_base_props(ui, doc, i, true);
+}
+
+fn draw_base_props(ui: &mut egui::Ui, doc: &mut Document, i: usize, supports_fill: bool) {
+    section(ui, "線と塗り");
+    edit(
+        doc,
+        &format!("shape-pen-{i}"),
+        |d| draw_base_ref(d, i).pen != 0,
+        |d, v| draw_base_mut(d, i).pen = v as u32,
+        |v| {
+            ui.checkbox(v, "線を描く");
+        },
+    );
+    if draw_base_ref(doc, i).pen != 0 {
+        let cur_w = draw_base_ref(doc, i).pen_width;
+        let mut w = cur_w;
+        ui.horizontal(|ui| {
+            let label = ui.label("線の太さ");
+            let r = ui
+                .add(egui::DragValue::new(&mut w).range(1..=50).suffix(" pt"))
+                .labelled_by(label.id);
+            if r.changed() {
+                doc.checkpoint(Some(&format!("shape-pen-w-{i}")));
+                let b = draw_base_mut(doc, i);
+                b.pen_width = w;
+                b.pen_width_y = w;
+            }
+        });
+        ui.horizontal(|ui| {
+            for preset in [1, 2, 4, 6, 8] {
+                if ui
+                    .selectable_label(cur_w == preset, format!("{preset}pt"))
+                    .clicked()
+                    && cur_w != preset
+                {
+                    doc.checkpoint(Some(&format!("shape-pen-w-{i}")));
+                    let b = draw_base_mut(doc, i);
+                    b.pen_width = preset;
+                    b.pen_width_y = preset;
+                }
+            }
+        });
+        edit(
+            doc,
+            &format!("shape-pen-col-{i}"),
+            |d| draw_base_ref(d, i).pen_color,
+            |d, v| draw_base_mut(d, i).pen_color = v,
+            |v| {
+                ui.horizontal(|ui| {
+                    ui.label("線の色");
+                    color_button(ui, v);
+                });
+            },
+        );
+    }
+    if supports_fill {
+        edit(
+            doc,
+            &format!("shape-brush-{i}"),
+            |d| draw_base_ref(d, i).brush != 0,
+            |d, v| draw_base_mut(d, i).brush = v as u32,
+            |v| {
+                ui.checkbox(v, "中塗り");
+            },
+        );
+        if draw_base_ref(doc, i).brush != 0 {
+            edit(
+                doc,
+                &format!("shape-brush-col-{i}"),
+                |d| draw_base_ref(d, i).brush_color,
+                |d, v| draw_base_mut(d, i).brush_color = v,
+                |v| {
+                    ui.horizontal(|ui| {
+                        ui.label("塗りの色");
+                        color_button(ui, v);
+                    });
+                },
+            );
         }
     }
 }
@@ -345,7 +580,7 @@ fn picture_props(ui: &mut egui::Ui, doc: &mut Document, i: usize) {
     section(ui, "写真枠");
     let no = doc.template.objects[..=i]
         .iter()
-        .filter(|o| o.kind == tpl::KIND_PICTURE)
+        .filter(|o| o.is_photo_frame())
         .count();
     ui.label(format!(
         "カード内の {no} 枚目の写真です。アルバムで写真を貼るとここに入ります。"
@@ -1305,12 +1540,12 @@ mod tests {
 
     fn locked() -> Object {
         Object {
-            tag_version: 3,
-            kind: tpl::KIND_RECT,
+            tag_version: 1,
+            kind: tpl::KIND_DRAW_OBJECT,
             link: 0,
             rect: [0.0, 0.0, 1.0, 1.0],
-            body: Body::Passthrough(vec![0; 81]),
-            trailer: Some(0),
+            body: Body::Passthrough(vec![0; 22]),
+            trailer: None,
         }
     }
 
@@ -1424,7 +1659,7 @@ mod tests {
             (vec![cm_value()], "施工管理値の表です"),
             (
                 vec![locked()],
-                "この図形・部品は、本体で作られたままのバイト列を保持",
+                "この部品は、本体で作られたままのバイト列を保持",
             ),
             (
                 vec![caption("写真タイトル", "写真タイトル", false, 0.1)],
@@ -2552,5 +2787,86 @@ mod tests {
         assert_eq!(c2.field.to_string_lossy(), "撮影箇所");
         assert_eq!(c2.text.to_string_lossy(), "撮影箇所");
         assert_eq!(c2.t108, 0);
+    }
+
+    #[test]
+    fn pattern_props_changes_kind_rotation_and_preserves_photo_count() {
+        let pat = Object::new(
+            Body::Picture(tpl::PictureBody::new_pattern(
+                tpl::PatternKind::Arrow1,
+                0,
+                0x0000_00ff,
+            )),
+            [0.1, 0.1, 1.1, 1.1],
+        );
+        let mut h = harness(vec![picture(2.0), pat], &[1]);
+        h.get_by_label("右回転").click();
+        h.run();
+        let Body::Picture(p) = &h.state().doc.template.objects[1].body else {
+            unreachable!()
+        };
+        assert_eq!(p.pattern_dir(), 1);
+        assert_eq!(p.path.to_string_lossy(), "arw1_2.bmp");
+
+        h.get_by_label("左回転").click();
+        h.run();
+        h.get_by_label("左回転").click();
+        h.run();
+        let Body::Picture(p) = &h.state().doc.template.objects[1].body else {
+            unreachable!()
+        };
+        assert_eq!(p.pattern_dir(), 15);
+        assert_eq!(p.path.to_string_lossy(), "arw1_16.bmp");
+
+        h.get_by_label("種類").click();
+        h.run();
+        h.get_by_label("丸囲み").click();
+        h.run();
+        let Body::Picture(p) = &h.state().doc.template.objects[1].body else {
+            unreachable!()
+        };
+        assert_eq!(p.pattern_kind(), Some(tpl::PatternKind::Circle));
+        assert_eq!(p.path.to_string_lossy(), "maru_16.bmp");
+        assert_eq!(p.frame_style, 0x004f_0100);
+    }
+
+    #[test]
+    fn shape_and_poly_props_edit_kind_pen_brush_and_sync_object_kind() {
+        let rect = Object::new(
+            Body::Shape(tpl::ShapeBody::new(tpl::ShapeKind::Rectangle)),
+            [0.1, 0.1, 1.1, 1.1],
+        );
+        let mut h = harness(vec![rect], &[0]);
+        h.get_by_label("4pt").click();
+        h.run();
+        h.get_by_label("中塗り").click();
+        h.run();
+        h.get_by_label("形").click();
+        h.run();
+        h.get_by_label("雲マーク").click();
+        h.run();
+        let o = &h.state().doc.template.objects[0];
+        assert_eq!(o.kind, tpl::KIND_PATTERN);
+        let Body::Shape(s) = &o.body else {
+            unreachable!()
+        };
+        assert_eq!(s.base.pen_width, 4);
+        assert_eq!(s.base.pen_width_y, 4);
+        assert_eq!(s.base.brush, 1);
+        assert_eq!(s.shape_kind(), tpl::ShapeKind::Cloud);
+
+        // 多角形のプロパティも表示・編集できる
+        let poly = Object::new(
+            Body::Poly(tpl::PolyBody::triangle_in([0.1, 0.1, 1.1, 1.1])),
+            [0.1, 0.1, 1.1, 1.1],
+        );
+        let mut hp = harness(vec![poly], &[0]);
+        hp.get_by_label_contains("頂点数: 3 点");
+        hp.get_by_label("中塗り").click();
+        hp.run();
+        let Body::Poly(pb) = &hp.state().doc.template.objects[0].body else {
+            unreachable!()
+        };
+        assert_eq!(pb.base.brush, 1);
     }
 }

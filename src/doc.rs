@@ -1,8 +1,8 @@
 //! 開いているテンプレート（文書）と、その編集操作・ファイル操作。画面に依存しない。
 
 use crate::tpl::{
-    self, Body, CaptionBody, EXPINF_TEXT, Header, KIND_CAPTION, KIND_PICTURE, Object, PictureBody,
-    SjisString, Template,
+    self, Body, CaptionBody, EXPINF_TEXT, Header, KIND_CAPTION, Object, PictureBody, SjisString,
+    Template,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -578,7 +578,7 @@ impl Document {
             .objects
             .iter()
             .find_map(|o| match &o.body {
-                Body::Picture(p) if o.tag_version == 1 => Some(p.clone()),
+                Body::Picture(p) if o.tag_version == 1 && !p.is_pattern() => Some(p.clone()),
                 _ => None,
             })
             .unwrap_or_default();
@@ -614,6 +614,32 @@ impl Document {
         let idx = self.template.objects.len() - 1;
         self.selection = [idx].into();
         idx
+    }
+
+    /// 図形（種類 7・8・9）を追加する（#112）
+    pub fn add_shape(&mut self, shape: tpl::ShapeKind, rect: [f64; 4]) -> usize {
+        self.checkpoint(None);
+        let body = if shape == tpl::ShapeKind::Polygon {
+            Body::Poly(tpl::PolyBody::triangle_in(rect))
+        } else {
+            Body::Shape(tpl::ShapeBody::new(shape))
+        };
+        self.push(Object::new(body, rect))
+    }
+
+    /// パターン（種類 2 のパターンオブジェクト、#112）を追加する
+    pub fn add_pattern(
+        &mut self,
+        kind: tpl::PatternKind,
+        dir: u8,
+        color: u32,
+        rect: [f64; 4],
+    ) -> usize {
+        self.checkpoint(None);
+        self.push(Object::new(
+            Body::Picture(PictureBody::new_pattern(kind, dir, color)),
+            rect,
+        ))
     }
 
     /// 「元に戻す」の段を積まずに文字項目を追加する（複数の部品を 1 段にまとめる呼び出し元が、先に 1 回だけ積む）
@@ -1123,16 +1149,13 @@ impl Document {
         }
         self.checkpoint(None);
         for (j, by) in shifts {
-            let o = &mut self.template.objects[j];
             // normalized() の向きに関わらず、上下の端をそのまま by だけずらす
-            o.rect[1] += by;
-            o.rect[3] += by;
+            self.template.objects[j].translate(0.0, by);
         }
         let start = self.template.objects.len();
         for i in sel {
             let mut o = self.template.objects[i].clone();
-            o.rect[1] += dy;
-            o.rect[3] += dy;
+            o.translate(0.0, dy);
             if let Body::Caption(c) = &mut o.body {
                 let old = c.field.to_string_lossy();
                 let new = next_row_field(&old).to_string();
@@ -1256,11 +1279,10 @@ impl Document {
             let (shifts, _) = sim.cascade_push(&members, below, blockers);
             for (j, by) in shifts {
                 // normalized() の向きに関わらず、上下の端をそのまま by だけずらす
-                sim.template.objects[j].rect[1] += by;
-                sim.template.objects[j].rect[3] += by;
+                sim.template.objects[j].translate(0.0, by);
             }
             for (m, r) in new_rects {
-                sim.template.objects[m].rect = r;
+                sim.template.objects[m].set_rect(r);
             }
         }
         // 変わった部品（高さを変えた文字項目と、押し下げた部品）
@@ -1293,7 +1315,7 @@ impl Document {
     /// `plan_font_size` の計画を、文書に当てる（元に戻す用の記録は、呼び出し側が先に取る）
     pub fn apply_font_size_plan(&mut self, plan: FontSizePlan) {
         for (i, r) in plan.rects {
-            self.template.objects[i].rect = r;
+            self.template.objects[i].set_rect(r);
         }
     }
 
@@ -1303,7 +1325,7 @@ impl Document {
             .template
             .objects
             .iter()
-            .filter(|o| o.kind == KIND_PICTURE)
+            .filter(|o| o.is_photo_frame())
             .count();
         if pictures >= 2 {
             self.template
@@ -1357,10 +1379,7 @@ impl Document {
         let start = self.template.objects.len();
         for o in objs {
             let mut o = o.clone();
-            for (k, v) in o.rect.iter_mut().enumerate() {
-                let _ = k;
-                *v += offset;
-            }
+            o.translate(offset, offset);
             self.template.objects.push(o);
         }
         self.selection = (start..self.template.objects.len()).collect();
@@ -1375,11 +1394,7 @@ impl Document {
         }
         self.checkpoint(key);
         for i in sel {
-            let r = &mut self.template.objects[i].rect;
-            r[0] += dx;
-            r[2] += dx;
-            r[1] += dy;
-            r[3] += dy;
+            self.template.objects[i].translate(dx, dy);
         }
     }
 
@@ -1417,11 +1432,7 @@ impl Document {
                 Align::CardCenterH => (frame.width / 2.0 - (n[0] + w / 2.0), 0.0),
                 Align::CardCenterV => (0.0, frame.height / 2.0 - (n[1] + h / 2.0)),
             };
-            let r = &mut self.template.objects[i].rect;
-            r[0] += dx;
-            r[2] += dx;
-            r[1] += dy;
-            r[3] += dy;
+            self.template.objects[i].translate(dx, dy);
         }
     }
 
@@ -1498,9 +1509,8 @@ impl Document {
         let mut pos = ns[0][a];
         for (k, &i) in sel.iter().enumerate() {
             let d = pos - ns[k][a];
-            let r = &mut self.template.objects[i].rect;
-            r[a] += d;
-            r[a + 2] += d;
+            let (dx, dy) = if horizontal { (d, 0.0) } else { (0.0, d) };
+            self.template.objects[i].translate(dx, dy);
             pos += ns[k][a + 2] - ns[k][a] + gap;
         }
     }
@@ -1515,13 +1525,12 @@ impl Document {
         self.checkpoint(None);
         for &i in &sel[1..] {
             let n = self.template.objects[i].normalized();
-            let r = &mut self.template.objects[i].rect;
-            *r = [
+            self.template.objects[i].set_rect([
                 n[0],
                 n[1],
                 if width { n[0] + (n0[2] - n0[0]) } else { n[2] },
                 if height { n[1] + (n0[3] - n0[1]) } else { n[3] },
-            ];
+            ]);
         }
     }
 
@@ -3685,7 +3694,7 @@ mod tests {
             };
             let t = starter_template(header);
             assert_eq!(t.objects.len(), 1 + 5 * 2, "{cols}x{rows}");
-            assert_eq!(t.objects[0].kind, KIND_PICTURE);
+            assert_eq!(t.objects[0].kind, tpl::KIND_PICTURE);
             assert!(t.objects[1..].iter().all(|o| o.kind == KIND_CAPTION));
             let frame = crate::layout::card_frame(&t);
             for o in &t.objects {

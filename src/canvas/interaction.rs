@@ -430,7 +430,7 @@ pub(super) fn drag(doc: &mut Document, d: &mut Drag, px: (f32, f32), p: Pt, env:
                 dy += snap(moved_b[1], env.snap.grid) - moved_b[1];
             }
             for (k, r) in origin.iter() {
-                doc.template.objects[*k].rect = [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy];
+                doc.template.objects[*k].set_rect([r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy]);
             }
             fx.status = Some(format!(
                 "移動 {:+.1} mm, {:+.1} mm",
@@ -470,7 +470,7 @@ pub(super) fn drag(doc: &mut Document, d: &mut Drag, px: (f32, f32), p: Pt, env:
             if mb {
                 r[3] = y.max(r[1] + min);
             }
-            doc.template.objects[*idx].rect = r;
+            doc.template.objects[*idx].set_rect(r);
             fx.status = Some(format!(
                 "幅 {:.1} mm × 高さ {:.1} mm",
                 (r[2] - r[0]) * MM_PER_INCH,
@@ -524,7 +524,7 @@ pub(super) fn drag(doc: &mut Document, d: &mut Drag, px: (f32, f32), p: Pt, env:
                     let t = nb[1] + (r[1] - orig_bounds[1]) * scale_y;
                     let rr = nb[0] + (r[2] - orig_bounds[0]) * scale_x;
                     let b = nb[1] + (r[3] - orig_bounds[1]) * scale_y;
-                    obj.rect = [l, t, rr, b];
+                    obj.set_rect([l, t, rr, b]);
                 }
             }
             fx.status = Some(format!(
@@ -727,12 +727,12 @@ mod tests {
 
     fn locked(rect: [f64; 4]) -> Object {
         Object {
-            tag_version: 3,
-            kind: crate::tpl::KIND_RECT,
+            tag_version: 1,
+            kind: crate::tpl::KIND_DRAW_OBJECT,
             link: 0,
             rect,
-            body: Body::Passthrough(vec![0; 81]),
-            trailer: Some(0),
+            body: Body::Passthrough(vec![0; 22]),
+            trailer: None,
         }
     }
 

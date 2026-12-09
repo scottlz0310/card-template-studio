@@ -4,7 +4,9 @@ use super::body::{Body, CaptionBody, CmValueBody, DraftBody, PictureBody};
 use super::error::{ParseError, Result};
 use super::io::{Reader, Writer};
 use super::object::Object;
-use super::shape::skip_passthrough_body;
+use super::shape::{
+    read_poly_body, read_shape_body, skip_passthrough_body, write_poly_body, write_shape_body,
+};
 use super::{
     KIND_CAPTION, KIND_CM_VALUE, KIND_DRAFT, KIND_DRAW_OBJECT, KIND_PATTERN, KIND_PICTURE,
     KIND_POLY, KIND_RECT,
@@ -28,8 +30,11 @@ pub(super) fn read_object(r: &mut Reader) -> Result<Object> {
         KIND_CAPTION => Body::Caption(read_caption(r, tag_version)?),
         KIND_CM_VALUE => Body::CmValue(read_cm_value(r, tag_version)?),
         KIND_DRAFT => Body::Draft(read_draft(r)?),
-        KIND_DRAW_OBJECT | KIND_RECT | KIND_PATTERN | KIND_POLY => {
-            // 長さを知るためだけに本体の並び（0x426840 / 0x421640 / 0x421870 / 0x421b00）を辿る
+        KIND_RECT => Body::Shape(read_shape_body(r, false)?),
+        KIND_PATTERN => Body::Shape(read_shape_body(r, true)?),
+        KIND_POLY => Body::Poly(read_poly_body(r)?),
+        KIND_DRAW_OBJECT => {
+            // 長さを知るためだけに本体の並び（0x426840）を辿る
             let body_start = r.pos;
             skip_passthrough_body(r, kind)?;
             Body::Passthrough(r.data[body_start..r.pos].to_vec())
@@ -69,6 +74,8 @@ pub(super) fn write_object(w: &mut Writer, o: &Object) {
         Body::Caption(c) => write_caption(w, c),
         Body::CmValue(c) => write_cm_value(w, c),
         Body::Draft(d) => write_draft(w, d),
+        Body::Shape(s) => write_shape_body(w, s),
+        Body::Poly(p) => write_poly_body(w, p),
         Body::Passthrough(raw) => w.bytes(raw),
     }
     if o.tag_version >= 3 {

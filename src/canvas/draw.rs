@@ -171,6 +171,7 @@ pub(super) fn draw_object(
 ) {
     let r = xf.rect(o.normalized());
     match &o.body {
+        Body::Picture(pb) if pb.is_pattern() => draw_pattern(p, r, pb),
         Body::Picture(pb) => {
             draw_picture_frame(p, xf, r, pb);
             // 山と太陽の簡単な絵
@@ -242,6 +243,7 @@ pub(super) fn draw_object(
         }
         Body::CmValue(c) => draw_cm_value(p, xf, c, r),
         Body::Draft(d) => draw_draft(p, r, d),
+        Body::Shape(_) | Body::Poly(_) => draw_shape(p, xf, o, r),
         Body::Passthrough(_) => draw_passthrough(p, xf, o, r),
     }
 }
@@ -511,73 +513,162 @@ pub(super) fn draw_caption_text(
     paint(pos, &galley);
 }
 
-pub(super) fn draw_passthrough(p: &egui::Painter, xf: &Xf, o: &Object, r: Rect) {
-    let lock_col = Color32::from_rgb(0x7a, 0x7f, 0x88);
-    if let Some(v) = o.shape_view() {
-        let pen = if v.base.pen != 0 {
-            Stroke::new(
-                (v.base.pen_width.max(1) as f32 / 72.0 * xf.ppi).max(1.0),
-                color(v.base.pen_color),
-            )
-        } else {
-            Stroke::NONE
-        };
-        let fill = if v.base.brush != 0 {
-            color(v.base.brush_color)
-        } else {
-            Color32::TRANSPARENT
-        };
-        let [l, t, rr, b] = o.rect;
-        match v.shape {
-            ShapeKind::Rectangle => {
-                p.rect(r, 0.0, fill, pen, StrokeKind::Inside);
-            }
-            ShapeKind::RoundRect => {
-                let rad = (r.width() * v.round.0 as f32).min(r.height() * v.round.1 as f32) / 2.0;
-                p.rect(
-                    r,
-                    CornerRadius::same(rad.clamp(0.0, 120.0) as u8),
-                    fill,
-                    pen,
-                    StrokeKind::Inside,
-                );
-            }
-            ShapeKind::Ellipse => {
-                p.add(Shape::ellipse_filled(r.center(), r.size() / 2.0, fill));
-                p.add(Shape::ellipse_stroke(r.center(), r.size() / 2.0, pen));
-            }
-            ShapeKind::Line | ShapeKind::Arrow => {
-                let a = xf.pt(l, t);
-                let b = xf.pt(rr, b);
-                if v.shape == ShapeKind::Arrow {
-                    p.arrow(a, b - a, pen);
-                } else {
-                    p.line_segment([a, b], pen);
-                }
-            }
-            ShapeKind::Polygon => {
-                let pts: Vec<Pos2> = v.points.iter().map(|&(x, y)| xf.pt(x, y)).collect();
-                if pts.len() >= 2 {
-                    p.add(Shape::closed_line(pts, pen));
-                }
+/// パターンオブジェクト（種類 2 のパターン: 矢印 4 種 / 丸囲み）を描画する
+pub(super) fn draw_pattern(p: &egui::Painter, r: Rect, pb: &tpl::PictureBody) {
+    let col = color(pb.border_color);
+    let kind = pb.pattern_kind().unwrap_or(tpl::PatternKind::Arrow1);
+    let angle = pb.pattern_dir() as f32 * std::f32::consts::TAU / 16.0;
+    let c = r.center();
+    let (rx, ry) = (r.width() * 0.45, r.height() * 0.45);
+    let (sin_a, cos_a) = angle.sin_cos();
+    let rot = |x: f32, y: f32| {
+        pos2(
+            c.x + (x * cos_a - y * sin_a) * rx,
+            c.y + (x * sin_a + y * cos_a) * ry,
+        )
+    };
+    match kind {
+        tpl::PatternKind::Circle => {
+            let stroke_w = (r.width().min(r.height()) * 0.08).clamp(2.0, 12.0);
+            let n = 32;
+            let pts: Vec<Pos2> = (0..n)
+                .map(|k| {
+                    let t = k as f32 * std::f32::consts::TAU / n as f32;
+                    rot(t.cos() * 0.95, t.sin() * 0.72)
+                })
+                .collect();
+            p.add(Shape::closed_line(pts, Stroke::new(stroke_w, col)));
+        }
+        _ => {
+            let (head_w, shaft_w, head_y) = match kind {
+                tpl::PatternKind::Arrow1 => (0.95, 0.42, -0.05),
+                tpl::PatternKind::Arrow2 => (0.55, 0.20, -0.35),
+                tpl::PatternKind::Arrow3 => (0.45, 0.14, -0.40),
+                tpl::PatternKind::Arrow4 => (0.30, 0.06, -0.55),
+                tpl::PatternKind::Circle => unreachable!(),
+            };
+            let head = vec![rot(0.0, -1.0), rot(head_w, head_y), rot(-head_w, head_y)];
+            let shaft = vec![
+                rot(-shaft_w, head_y),
+                rot(shaft_w, head_y),
+                rot(shaft_w, 1.0),
+                rot(-shaft_w, 1.0),
+            ];
+            p.add(Shape::convex_polygon(head, col, Stroke::NONE));
+            p.add(Shape::convex_polygon(shaft, col, Stroke::NONE));
+        }
+    }
+}
+
+/// 編集可能な図形（種類 7・8・9）を描画する
+pub(super) fn draw_shape(p: &egui::Painter, xf: &Xf, o: &Object, r: Rect) {
+    let Some(v) = o.shape_view() else {
+        return;
+    };
+    let pen = if v.base.pen != 0 {
+        Stroke::new(
+            (v.base.pen_width.max(1) as f32 / 72.0 * xf.ppi).max(1.0),
+            color(v.base.pen_color),
+        )
+    } else {
+        Stroke::NONE
+    };
+    let fill = if v.base.brush != 0 {
+        color(v.base.brush_color)
+    } else {
+        Color32::TRANSPARENT
+    };
+    let [l, t, rr, b] = o.rect;
+    match v.shape {
+        ShapeKind::Rectangle => {
+            p.rect(r, 0.0, fill, pen, StrokeKind::Inside);
+        }
+        ShapeKind::RoundRect => {
+            let rad = (r.width() * v.round.0 as f32).min(r.height() * v.round.1 as f32) / 2.0;
+            p.rect(
+                r,
+                CornerRadius::same(rad.clamp(0.0, 120.0) as u8),
+                fill,
+                pen,
+                StrokeKind::Inside,
+            );
+        }
+        ShapeKind::Ellipse => {
+            p.add(Shape::ellipse_filled(r.center(), r.size() / 2.0, fill));
+            p.add(Shape::ellipse_stroke(r.center(), r.size() / 2.0, pen));
+        }
+        ShapeKind::Line | ShapeKind::Arrow => {
+            let a = xf.pt(l, t);
+            let b = xf.pt(rr, b);
+            if v.shape == ShapeKind::Arrow {
+                p.arrow(a, b - a, pen);
+            } else {
+                p.line_segment([a, b], pen);
             }
         }
-    } else {
-        p.rect(
-            r,
-            0.0,
-            Color32::from_rgba_unmultiplied(120, 120, 120, 30),
-            Stroke::new(1.0, lock_col),
-            StrokeKind::Inside,
-        );
-        p.text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            o.kind_label(),
-            FontId::proportional(11.0),
-            lock_col,
-        );
+        ShapeKind::Cloud => {
+            let c = r.center();
+            let (rx, ry) = (r.width() * 0.36, r.height() * 0.32);
+            let lobes = 8;
+            let lobe_r = r.width().min(r.height()) * 0.22;
+            let centers: Vec<Pos2> = (0..lobes)
+                .map(|k| {
+                    let th = k as f32 * std::f32::consts::TAU / lobes as f32;
+                    pos2(c.x + th.cos() * rx, c.y + th.sin() * ry)
+                })
+                .collect();
+            if fill != Color32::TRANSPARENT {
+                p.add(Shape::ellipse_filled(c, vec2(rx, ry), fill));
+                for &pt in &centers {
+                    p.circle_filled(pt, lobe_r, fill);
+                }
+            }
+            if pen != Stroke::NONE {
+                // 雲の外周を近似した多角形輪郭で描画
+                let steps = lobes * 8;
+                let pts: Vec<Pos2> = (0..steps)
+                    .map(|k| {
+                        let th = k as f32 * std::f32::consts::TAU / steps as f32;
+                        let wave = (th * lobes as f32).sin().abs();
+                        let scale = 0.85 + 0.15 * wave;
+                        pos2(
+                            c.x + th.cos() * (r.width() * 0.5) * scale,
+                            c.y + th.sin() * (r.height() * 0.5) * scale,
+                        )
+                    })
+                    .collect();
+                p.add(Shape::closed_line(pts, pen));
+            }
+        }
+        ShapeKind::Polygon => {
+            let pts: Vec<Pos2> = v.points.iter().map(|&(x, y)| xf.pt(x, y)).collect();
+            if pts.len() >= 3 && fill != Color32::TRANSPARENT {
+                p.add(Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
+            }
+            if pts.len() >= 2 && pen != Stroke::NONE {
+                p.add(Shape::closed_line(pts, pen));
+            }
+        }
     }
+}
+
+pub(super) fn draw_passthrough(p: &egui::Painter, xf: &Xf, o: &Object, r: Rect) {
+    let _ = xf;
+    let lock_col = Color32::from_rgb(0x7a, 0x7f, 0x88);
+    p.rect(
+        r,
+        0.0,
+        Color32::from_rgba_unmultiplied(120, 120, 120, 30),
+        Stroke::new(1.0, lock_col),
+        StrokeKind::Inside,
+    );
+    p.text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        o.kind_label(),
+        FontId::proportional(11.0),
+        lock_col,
+    );
     p.text(
         r.left_top() + vec2(2.0, 1.0),
         Align2::LEFT_TOP,
