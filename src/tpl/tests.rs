@@ -1098,6 +1098,23 @@ fn shape_and_poly_roundtrip_and_poly_follows_rect_transforms() {
     };
     assert_eq!(pb2.points, vec![(4.0, 1.5), (6.0, 5.5), (2.0, 5.5)]);
 
+    // 反転した rect（l > r, t > b）を持つ多角形へ正規化済み矩形を渡しても頂点が鏡像反転しない
+    let mut rev_poly = Object::new(
+        Body::Poly(PolyBody {
+            base: DrawBase {
+                raw_98: 1,
+                ..DrawBase::default()
+            },
+            points: vec![(1.0, 1.0), (3.0, 1.5), (1.5, 3.0)],
+        }),
+        [3.0, 3.0, 1.0, 1.0],
+    );
+    rev_poly.set_rect([1.0, 1.0, 3.0, 3.0]);
+    let Body::Poly(rpb) = &rev_poly.body else {
+        unreachable!()
+    };
+    assert_eq!(rpb.points, vec![(1.0, 1.0), (3.0, 1.5), (1.5, 3.0)]);
+
     t.objects.push(poly);
     let bytes = t.to_bytes();
     let back = Template::parse(&bytes).unwrap();

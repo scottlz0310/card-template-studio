@@ -189,8 +189,22 @@ impl PolyBody {
         }
     }
 
-    /// 外接矩形が `old` から `new` へ変わったのに合わせて、各頂点をアフィン変換する
+    /// 外接矩形が `old` から `new` へ変わったのに合わせて、各頂点をアフィン変換する。
+    /// 反転した `rect`（`l > r` / `t > b`）へ正規化済み矩形を渡したときに頂点が鏡像反転しないよう、
+    /// 双方を正規化した外接矩形基準で変換する。
     pub fn scale_to_rect(&mut self, old: [f64; 4], new: [f64; 4]) {
+        let old = [
+            old[0].min(old[2]),
+            old[1].min(old[3]),
+            old[0].max(old[2]),
+            old[1].max(old[3]),
+        ];
+        let new = [
+            new[0].min(new[2]),
+            new[1].min(new[3]),
+            new[0].max(new[2]),
+            new[1].max(new[3]),
+        ];
         let (ow, oh) = (old[2] - old[0], old[3] - old[1]);
         let (nw, nh) = (new[2] - new[0], new[3] - new[1]);
         for (x, y) in &mut self.points {

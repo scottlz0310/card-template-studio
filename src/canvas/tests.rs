@@ -1117,3 +1117,34 @@ fn place_draft_tool_adds_a_draft_frame_that_roundtrips() {
     doc.undo();
     assert_eq!(doc.template.objects.len(), 1);
 }
+
+#[test]
+fn draw_shapes_and_patterns_covers_all_variants() {
+    let mut objects = Vec::new();
+    for (idx, &kind) in tpl::ShapeKind::EDITABLE_SHAPES.iter().enumerate() {
+        let x = 0.2 + idx as f64 * 0.6;
+        let mut body = tpl::ShapeBody::new(kind);
+        body.base.pen_width = 2;
+        body.base.pen_width_y = 2;
+        body.base.brush = 1;
+        body.base.brush_color = 0x00ff_0000;
+        objects.push(Object::new(Body::Shape(body), [x, 0.2, x + 0.5, 0.7]));
+    }
+    let mut poly = tpl::PolyBody::triangle_in([0.2, 1.0, 1.2, 1.8]);
+    poly.base.brush = 1;
+    poly.base.brush_color = 0x0000_ff00;
+    objects.push(Object::new(Body::Poly(poly), [0.2, 1.0, 1.2, 1.8]));
+    for (idx, kind) in tpl::PatternKind::ALL.into_iter().enumerate() {
+        let x = 1.5 + idx as f64 * 0.6;
+        objects.push(Object::new(
+            Body::Picture(tpl::PictureBody::new_pattern(
+                kind,
+                idx as u8 * 3,
+                0x0000_00ff,
+            )),
+            [x, 1.0, x + 0.5, 1.5],
+        ));
+    }
+    let rig = Rig::new(objects);
+    assert_eq!(rig.doc.template.objects.len(), 12);
+}
