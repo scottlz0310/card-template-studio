@@ -5,6 +5,7 @@
 ### Changed
 
 - CI の Codecov アップロードから、使われていない `CODECOV_TOKEN` の指定を削除し、OIDC 認証（`use_oidc: true`）だけにしました。
+- Bun の版を `.bun-version` から `mise.toml` に移し、CI は `oven-sh/setup-bun` の代わりに `jdx/mise-action` で Bun を入れるようにしました。開発では `mise install` が必要です。
 
 ## [0.2.0] - 2026-12-09
 
