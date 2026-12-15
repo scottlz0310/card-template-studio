@@ -4,6 +4,7 @@
 
 ### Changed
 
+- `.gitignore` に `.env` / `.env.*`（`.env.example` は除く）を追加し、秘密情報を誤ってコミットしないようにした。
 - CI の Codecov アップロードから、使われていない `CODECOV_TOKEN` の指定を削除し、OIDC 認証（`use_oidc: true`）だけにしました。
 - Bun の版を `.bun-version` から `mise.toml` に移し、CI は `oven-sh/setup-bun` の代わりに `jdx/mise-action` で Bun を入れるようにしました。開発では `mise install` が必要です。
 
