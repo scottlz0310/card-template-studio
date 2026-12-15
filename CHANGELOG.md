@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- CI の Codecov アップロードから、使われていない `CODECOV_TOKEN` の指定を削除し、OIDC 認証（`use_oidc: true`）だけにしました。
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
