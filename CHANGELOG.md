@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- 共有 lint（`scottlz0310/.github` の `workflow-lint`）を、commit 時（lefthook）と CI に導入した。ワークフローの構文と意味を検査する。
+
 ### Changed
 
 - `.gitignore` に `.env` / `.env.*`（`.env.example` は除く）を追加し、秘密情報を誤ってコミットしないようにした。
