@@ -216,8 +216,8 @@ impl StudioApp {
                 });
                 if apply {
                     // 列幅の割合に触れていなければ、列境界ドラッグで決めた各セルの位置を保つ
-                    let ratio =
-                        (spec.label_pct != region.label_pct).then(|| spec.label_pct as f64 / 100.0);
+                    let ratio = (spec.label_pct != region.label_pct)
+                        .then_some(spec.label_pct as f64 / 100.0);
                     if !self.doc.replace_table_region(&region, &spec.rows, ratio) {
                         self.error(
                             "表組の編集",
