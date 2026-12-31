@@ -28,7 +28,7 @@ scoop install card-template-studio
 
 ### ZIP から導入する
 
-[GitHub Releases](https://github.com/scottlz0310/card-template-studio/releases) の ZIP を、展開して使う。消すときは、フォルダごと削除する。
+[GitHub Releases](https://github.com/scottlz0310/card-template-studio/releases) の ZIP を、展開して使う。消すときは、フォルダごと削除する（中に保存したテンプレートも消えるので、必要なファイルは先に別の場所へ移す）。
 
 1. 最新の Release から、次の 2 つをダウンロードする。
    - `card-template-studio-x86_64-pc-windows-msvc.zip`
@@ -87,7 +87,7 @@ card-template-studio.exe 名前.TPL
 - テンプレートの内容は、保存しない（業務データを設定に残さない）。拡大率とスクロール位置も、カードに合わせて決まるので保存しない。
 - `settings.json` が読めない・書けないときは、画面に知らせる。読めないときは、既定の設定で起動し、次に設定が変わると、そのファイルは新しい内容で上書きされる。
 - ウィンドウの位置が、保存したときと違うモニター構成で画面の外になる場合は、画面の中に収めて開く。この処理と `app.ron` の読み書きは eframe の機能で、失敗しても画面には知らせない（既定の大きさ・位置で起動する）。
-- 設定を初期状態に戻すには、アプリを終了して、`%APPDATA%\card-template-studio` フォルダを削除する。
+- 設定を初期状態に戻すには、アプリを終了して、`%APPDATA%\card-template-studio` フォルダを削除する（中にテンプレートを保存したり書き出したりしていれば、先に別の場所へ移す）。
 - 情報の扱い（通信やテレメトリがないこと、保持と削除）は、[プライバシーポリシー](docs/privacy-policy.md)にまとめている。
 
 ## 開発

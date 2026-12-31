@@ -53,8 +53,8 @@ v0.2.0 以降は、「ヘルプ」→「バージョン情報…」に、この�
 
 - 設定は、新しい値で上書きされるか、あなたが削除するまで残ります。期限による自動の削除はありません。
 - **アンインストールしても、設定は残ります。** winget や Scoop でのアンインストール、または ZIP から展開したフォルダの削除では、`%APPDATA%\card-template-studio` は消えません。
-- すべて消すには、本アプリを終了してから、`%APPDATA%\card-template-studio` フォルダを削除します。書き込みの途中で止まったときに残ることがある一時ファイル（`settings.json.*.tmp`）も、一緒に消えます。
-- 保存したテンプレートや、書き出したフォルダは、あなたのファイルです。アンインストールしても、設定を削除しても、消えません。
+- 設定をすべて消すには、本アプリを終了し、下の注意を確かめてから、`%APPDATA%\card-template-studio` フォルダを削除します。書き込みの途中で止まったときに残ることがある一時ファイル（`settings.json.*.tmp`）も、一緒に消えます。
+- **フォルダを削除する前に、中身を確かめてください。** 本アプリは、保存したテンプレートや書き出したフォルダを、自動では削除しません。ただし、それらを、本アプリを置いたフォルダや `%APPDATA%\card-template-studio` の中に保存した場合は、そのフォルダの削除やアンインストールで一緒に消えることがあります。必要なファイルは、先に別の場所へ移してください。
 
 ### あなたができる操作
 
@@ -64,7 +64,7 @@ v0.2.0 以降は、「ヘルプ」→「バージョン情報…」に、この�
 
 ### Windows が扱う情報
 
-本アプリが異常終了したときなどに、Windows の設定によっては、Windows（Windows エラー報告）が Microsoft へ診断情報を送ることがあります。これは Windows の機能で、本アプリが送るものではありません。送信の有無は、Windows の「設定」→「プライバシーとセキュリティ」→「診断とフィードバック」で変えられます。取り扱いは、[Microsoft のプライバシーに関する声明](https://privacy.microsoft.com/privacystatement)に従います。
+本アプリが異常終了したときなどに、Windows の設定によっては、Windows（Windows エラー報告）が Microsoft へ診断情報を送ることがあります。これは Windows の機能で、本アプリが送るものではありません。Windows の「設定」→「プライバシーとセキュリティ」→「診断とフィードバック」で変えられるのは、オプションの診断データを送るかどうかです。オフにしても、必須の診断データ（異常終了に関する基本的な情報を含む）は送られることがあります。取り扱いは、[Microsoft のプライバシーに関する声明](https://privacy.microsoft.com/privacystatement)に従います。
 
 組織の設定で `%APPDATA%` を移動ユーザープロファイルなどで同期している場合は、設定ファイルも、その仕組みによって同期されます。
 
@@ -124,8 +124,8 @@ These items are used only to restore your previous state the next time you start
 
 - Settings remain until they are overwritten by new values or you delete them. They do not expire automatically.
 - **Uninstalling the app does not delete the settings.** Uninstalling with winget or Scoop, or deleting the folder extracted from the ZIP file, leaves `%APPDATA%\card-template-studio` in place.
-- To delete everything, close the app and delete the `%APPDATA%\card-template-studio` folder. This also removes any temporary files (`settings.json.*.tmp`) that may remain if a write was interrupted.
-- Templates you saved and folders you exported are your own files. They are not removed by uninstalling the app or by deleting the settings.
+- To delete all settings, close the app, read the caution below, and then delete the `%APPDATA%\card-template-studio` folder. This also removes any temporary files (`settings.json.*.tmp`) that may remain if a write was interrupted.
+- **Check the contents of a folder before you delete it.** The app never deletes your saved templates or exported folders automatically. However, if you saved them inside the folder where the app is placed or inside `%APPDATA%\card-template-studio`, they may be removed together when you delete that folder or uninstall the app. Move any files you need to another location first.
 
 ### Your controls
 
@@ -135,7 +135,7 @@ These items are used only to restore your previous state the next time you start
 
 ### Information handled by Windows
 
-Depending on your Windows settings, Windows (Windows Error Reporting) may send diagnostic information to Microsoft, for example when the app stops unexpectedly. This is a feature of Windows, not something the app sends. You can change it under "Diagnostics & feedback" in "Privacy & security" in Windows Settings. Microsoft's handling of the data is governed by the [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement).
+Depending on your Windows settings, Windows (Windows Error Reporting) may send diagnostic information to Microsoft, for example when the app stops unexpectedly. This is a feature of Windows, not something the app sends. The "Diagnostics & feedback" page under "Privacy & security" in Windows Settings controls only whether optional diagnostic data is sent. Even when it is off, Windows may still send required diagnostic data, which includes basic information about crashes. Microsoft's handling of the data is governed by the [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement).
 
 If your organization synchronizes `%APPDATA%`, for example with roaming user profiles, the settings files are synchronized by that mechanism as well.
 
