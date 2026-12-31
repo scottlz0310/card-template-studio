@@ -161,21 +161,6 @@ fn colorref_converts_to_color32() {
 }
 
 #[test]
-fn sample_values_cover_known_fields() {
-    for f in crate::doc::KNOWN_FIELDS {
-        let s = sample_value(f);
-        assert!(!s.is_empty(), "{f}");
-    }
-    for f in crate::doc::CONSTRUCTION_FIELDS {
-        let s = sample_value(f);
-        assert!(!s.is_empty(), "{f}");
-    }
-    assert_eq!(sample_value("未知の項目"), "（データ）");
-    assert_eq!(sample_value("写真タイトル"), "床掘状況");
-    assert_eq!(sample_value("工事名称"), "国道○号舗装修繕工事");
-}
-
-#[test]
 fn place_creates_objects_per_tool() {
     let cases = [
         (Tool::Picture, 1usize, KIND_PICTURE),

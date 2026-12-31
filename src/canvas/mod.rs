@@ -5,6 +5,7 @@ use egui::Color32;
 mod draw;
 mod geometry;
 mod interaction;
+mod sample;
 mod show;
 mod snap;
 mod state;
@@ -13,6 +14,7 @@ mod tests;
 mod tool;
 mod view;
 
+pub use sample::DateFormat;
 pub use show::show;
 pub use state::{CanvasAction, CanvasState};
 pub use tool::{TableSpec, Tool};

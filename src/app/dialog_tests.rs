@@ -564,6 +564,7 @@ fn custom_settings() -> Settings {
             snap_objects: false,
             show_used: false,
             sample_values: true,
+            sample_date_format: crate::canvas::DateFormat::Reiwa,
             theme: crate::theme::ThemeChoice::Dark,
         },
         colors: crate::settings::Colors {
@@ -621,6 +622,54 @@ fn saved_theme_is_applied_to_the_context_at_startup() {
         ctx.options(|o| o.theme_preference),
         ThemeChoice::System.preference()
     );
+}
+
+/// 直前のフレームで、画面に描いた文字
+fn painted_texts(h: &H) -> Vec<String> {
+    h.output()
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn sample_date_format_changes_only_the_preview_and_is_saved() {
+    let store = MemoryStore::default();
+    let (mut h, _) = harness_with_store(None, store.clone());
+    app(&mut h).view.sample_values = true;
+    h.run();
+    let tpl_before = app(&mut h).doc.template.to_bytes();
+    let mut shown = DateFormat::default().label();
+    assert!(painted_texts(&h).contains(&shown), "既定は、これまでの表記");
+
+    for f in DateFormat::ALL.into_iter().skip(1) {
+        h.get_by_label("表示").click();
+        h.run();
+        h.get_by_label_contains("見本の日付の形式").click();
+        h.run();
+        h.get_by_label_contains("本体の「文字と色 → 日付表示の設定…」");
+        h.get_by_label(&f.label()).click();
+        h.run();
+        assert_eq!(app(&mut h).view.sample_date_format, f);
+        h.key_press(Key::Escape);
+        h.run();
+        h.key_press(Key::Escape);
+        h.run();
+        let texts = painted_texts(&h);
+        assert!(
+            texts.contains(&f.label()),
+            "{f:?} がカードに出る: {texts:?}"
+        );
+        assert!(!texts.contains(&shown), "{f:?}: 前の表記は残らない");
+        shown = f.label();
+        assert_eq!(saves(&store).last().unwrap().view.sample_date_format, f);
+    }
+    assert_eq!(app(&mut h).doc.template.to_bytes(), tpl_before);
+    assert!(!app(&mut h).doc.dirty, "テンプレートの変更にしない");
 }
 
 #[test]

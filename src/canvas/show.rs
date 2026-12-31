@@ -67,7 +67,7 @@ pub fn show(
         if o.is_photo_frame() {
             picture_no += 1;
         }
-        draw_object(&clip, &xf, o, picture_no, view.sample_values);
+        draw_object(&clip, &xf, o, picture_no, view.samples());
     }
 
     // ----- 入力 -----
