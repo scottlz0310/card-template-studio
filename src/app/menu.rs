@@ -159,6 +159,15 @@ impl StudioApp {
                     "既存テンプレートの配置範囲（緑の点線）",
                 );
                 ui.checkbox(&mut self.view.sample_values, "項目値に見本の文字を出す");
+                ui.add_enabled_ui(self.view.sample_values, |ui| {
+                    ui.menu_button("見本の日付の形式", |ui| {
+                        for f in DateFormat::ALL {
+                            ui.radio_value(&mut self.view.sample_date_format, f, f.label());
+                        }
+                        ui.separator();
+                        ui.label(SAMPLE_DATE_NOTE);
+                    });
+                });
                 ui.horizontal(|ui| {
                     ui.label("方眼の間隔");
                     ui.add(
@@ -336,6 +345,11 @@ impl StudioApp {
         });
     }
 }
+
+pub(super) const SAMPLE_DATE_NOTE: &str =
+    "※この画面の見本だけの設定です。テンプレートには保存されません。
+実際の表記は、本体の「文字と色 → 日付表示の設定…」で、
+アルバムごとに設定してください。";
 
 const HELP: &str = "■ 本体との受け渡し
 ・本体のアルバム作成ツールで「カード」→「テンプレートのエクスポート」を行うと TMPEXP フォルダができます。

@@ -6,7 +6,7 @@
 //!
 //! アプリ本体は `SettingsStore` だけを知り、ファイルには触れない。テストでは別の実装に差し替える。
 
-use crate::canvas::{GRID_MM_RANGE, View};
+use crate::canvas::{DateFormat, GRID_MM_RANGE, View};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -53,6 +53,7 @@ pub struct ViewSettings {
     pub snap_objects: bool,
     pub show_used: bool,
     pub sample_values: bool,
+    pub sample_date_format: DateFormat,
     pub theme: crate::theme::ThemeChoice,
 }
 
@@ -71,6 +72,7 @@ impl ViewSettings {
             snap_objects: view.snap_objects,
             show_used: view.show_used,
             sample_values: view.sample_values,
+            sample_date_format: view.sample_date_format,
             theme: view.theme,
         }
     }
@@ -82,6 +84,7 @@ impl ViewSettings {
         view.snap_objects = self.snap_objects;
         view.show_used = self.show_used;
         view.sample_values = self.sample_values;
+        view.sample_date_format = self.sample_date_format;
         view.theme = self.theme;
     }
 }
@@ -274,6 +277,7 @@ mod tests {
                 snap_objects: true,
                 show_used: false,
                 sample_values: true,
+                sample_date_format: DateFormat::ReiwaPadded,
                 theme: crate::theme::ThemeChoice::Dark,
             },
             colors: Colors {
@@ -301,8 +305,8 @@ mod tests {
             (d.show_grid, d.grid_mm, d.snap_grid, d.snap_objects)
         );
         assert_eq!(
-            (view.show_used, view.sample_values),
-            (d.show_used, d.sample_values)
+            (view.show_used, view.sample_values, view.sample_date_format),
+            (d.show_used, d.sample_values, d.sample_date_format)
         );
     }
 
@@ -382,6 +386,18 @@ mod tests {
                     ..Settings::default()
                 },
             ),
+            // 見本の日付の形式が無い古い設定は、これまでの表記で読める
+            (
+                r#"{"view": {"sample_values": true}}"#,
+                Settings {
+                    view: ViewSettings {
+                        sample_values: true,
+                        sample_date_format: DateFormat::Slash,
+                        ..ViewSettings::default()
+                    },
+                    ..Settings::default()
+                },
+            ),
             (
                 r#"{"folders": {"library": "C:\\a"}, "future_field": 1, "view": {"zoom": 3}}"#,
                 Settings {
@@ -408,6 +424,10 @@ mod tests {
             ("", "settings.json の内容が不正です"),
             (
                 r#"{"view": {"show_grid": "yes"}}"#,
+                "settings.json の内容が不正です",
+            ),
+            (
+                r#"{"view": {"sample_date_format": "unknown"}}"#,
                 "settings.json の内容が不正です",
             ),
             (r#"{"view": {"grid_mm": 0}}"#, "grid_mm"),

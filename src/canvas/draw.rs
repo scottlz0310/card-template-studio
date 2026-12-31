@@ -1,5 +1,6 @@
 //! 描画（カード・部品・定規）。
 
+use super::sample::{DateFormat, sample_value};
 use super::view::{View, Xf};
 use super::{ACCENT, DRAFT_EDGE, DRAFT_FILL, PHOTO_EDGE, PHOTO_FILL, RULER};
 use crate::layout::CardFrame;
@@ -23,34 +24,6 @@ pub fn font_family(face: &str) -> FontFamily {
         _ => "pgothic",
     };
     FontFamily::Name(key.into())
-}
-
-/// 項目値の見本文字
-pub(super) fn sample_value(field: &str) -> &'static str {
-    match field {
-        "写真タイトル" => "床掘状況",
-        "撮影箇所" => "No.12+5.0",
-        "撮影年月日" => "2026/11/09",
-        "工種" => "道路土工",
-        "種別" => "掘削工",
-        "細別" => "掘削",
-        "請負者説明文" => "設計通り施工",
-        "施工管理値" => "規格値 ±50 / 実測 +12",
-        "工事名称" => "国道○号舗装修繕工事",
-        "発注年度" => "2026",
-        "工事番号" => "20260001",
-        "工事実績システム登録番号" => "12345678K",
-        "工事分野" => "道路",
-        "工事業種" => "土木一式工事",
-        "工種1" => "舗装工事",
-        "工期開始日" => "2026/04/01",
-        "工期終了日" => "2027/03/31",
-        "発注者-大分類" => "国土交通省",
-        "工事担当課" => "工務課",
-        "受注者名" => "○○建設株式会社",
-        "工事内容" => "舗装打換え工 L=200m",
-        _ => "（データ）",
-    }
 }
 
 pub(super) fn draw_card(
@@ -167,7 +140,7 @@ pub(super) fn draw_object(
     xf: &Xf,
     o: &Object,
     picture_no: usize,
-    samples: bool,
+    samples: Option<DateFormat>,
 ) {
     let r = xf.rect(o.normalized());
     match &o.body {
@@ -223,8 +196,8 @@ pub(super) fn draw_object(
             }
             let field = c.field.to_string_lossy();
             let (text, placeholder) = if c.is_value_cell() {
-                if samples {
-                    (sample_value(&field).to_string(), false)
+                if let Some(date_format) = samples {
+                    (sample_value(&field, date_format).into_owned(), false)
                 } else {
                     (format!("〈{field}〉"), true)
                 }

@@ -1,6 +1,6 @@
 //! 表示の状態（拡大・位置）と、インチ座標と画面座標の変換。
 
-use super::PX_PER_INCH;
+use super::{DateFormat, PX_PER_INCH};
 use egui::{Pos2, Rect, Vec2, vec2};
 
 /// 方眼の間隔（mm）として選べる範囲。メニューの入力欄と、保存した設定の検査で共通に使う
@@ -17,6 +17,8 @@ pub struct View {
     pub show_used: bool,
     /// 項目値の欄に見本の文字を表示する
     pub sample_values: bool,
+    /// 見本の日付の形式（画面だけの表示。テンプレートには保存しない）
+    pub sample_date_format: DateFormat,
     /// 画面のテーマ（システムに合わせる／ライト／ダーク）
     pub theme: crate::theme::ThemeChoice,
 }
@@ -33,8 +35,16 @@ impl Default for View {
             snap_objects: true,
             show_used: true,
             sample_values: false,
+            sample_date_format: DateFormat::default(),
             theme: crate::theme::ThemeChoice::default(),
         }
+    }
+}
+
+impl View {
+    /// 項目値の欄に見本を出すなら、その日付の形式
+    pub(super) fn samples(&self) -> Option<DateFormat> {
+        self.sample_values.then_some(self.sample_date_format)
     }
 }
 

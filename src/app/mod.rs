@@ -1,7 +1,7 @@
 //! アプリ全体：メニュー、道具、左右の欄、ファイル操作、確認の画面。
 
 use crate::canvas::{
-    self, ACCENT, CanvasAction, CanvasState, GRID_MM_RANGE, TableSpec, Tool, View,
+    self, ACCENT, CanvasAction, CanvasState, DateFormat, GRID_MM_RANGE, TableSpec, Tool, View,
 };
 use crate::corrective::CorrectiveSpec;
 use crate::doc::{self, Align, ClickMods, Document, LayerEntry, Library, validate_name};
