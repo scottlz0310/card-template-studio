@@ -49,11 +49,14 @@ v0.2.0 以降は、「ヘルプ」→「バージョン情報…」に、この�
 
 これらは、次の起動で前回の状態を引き継ぐためだけに使います。
 
+**Microsoft Store 版（公開の準備中）では、保存先が変わることがあります。** `%APPDATA%\card-template-studio` フォルダがまだない端末では、Windows が、同じ項目をパッケージ専用の領域（`%LOCALAPPDATA%\Packages\<パッケージ名>\LocalCache\Roaming\card-template-studio`）に保存します。Scoop 版などを使っていて、フォルダがすでにある端末では、そのフォルダに保存し、設定を共有します。
+
 ### 保持期間、削除、アンインストール
 
 - 設定は、新しい値で上書きされるか、あなたが削除するまで残ります。期限による自動の削除はありません。
 - **アンインストールしても、設定は残ります。** winget や Scoop でのアンインストール、または ZIP から展開したフォルダの削除では、`%APPDATA%\card-template-studio` は消えません。
-- 設定をすべて消すには、本アプリを終了し、下の注意を確かめてから、`%APPDATA%\card-template-studio` フォルダを削除します。書き込みの途中で止まったときに残ることがある一時ファイル（`settings.json.*.tmp`）も、一緒に消えます。
+- **Microsoft Store 版で、設定がパッケージ専用の領域にある場合は、アンインストールすると設定も消えます。** `%APPDATA%\card-template-studio` に保存していた場合は、残ります。
+- 設定をすべて消すには、本アプリを終了し、下の注意を確かめてから、`%APPDATA%\card-template-studio` フォルダ（Microsoft Store 版では、上のパッケージ専用の領域のフォルダも）を削除します。書き込みの途中で止まったときに残ることがある一時ファイル（`settings.json.*.tmp`）も、一緒に消えます。
 - **フォルダを削除する前に、中身を確かめてください。** 本アプリは、保存したテンプレートや書き出したフォルダを、自動では削除しません。ただし、それらを、本アプリを置いたフォルダや `%APPDATA%\card-template-studio` の中に保存した場合は、そのフォルダの削除やアンインストールで一緒に消えることがあります。必要なファイルは、先に別の場所へ移してください。
 
 ### あなたができる操作
@@ -120,11 +123,14 @@ Folder paths may contain your Windows user name or other names you gave to folde
 
 These items are used only to restore your previous state the next time you start the app.
 
+**The Microsoft Store version (in preparation) may use a different location.** On a device where the `%APPDATA%\card-template-studio` folder does not exist yet, Windows stores the same items in an area dedicated to the package (`%LOCALAPPDATA%\Packages\<package name>\LocalCache\Roaming\card-template-studio`). On a device where the folder already exists, for example because you have used the Scoop version, the app stores the items in that folder and shares the settings.
+
 ### Retention, deletion, and uninstall
 
 - Settings remain until they are overwritten by new values or you delete them. They do not expire automatically.
 - **Uninstalling the app does not delete the settings.** Uninstalling with winget or Scoop, or deleting the folder extracted from the ZIP file, leaves `%APPDATA%\card-template-studio` in place.
-- To delete all settings, close the app, read the caution below, and then delete the `%APPDATA%\card-template-studio` folder. This also removes any temporary files (`settings.json.*.tmp`) that may remain if a write was interrupted.
+- **If the Microsoft Store version stored the settings in the area dedicated to the package, uninstalling the app also deletes them.** Settings stored in `%APPDATA%\card-template-studio` remain.
+- To delete all settings, close the app, read the caution below, and then delete the `%APPDATA%\card-template-studio` folder (for the Microsoft Store version, also the folder in the area dedicated to the package described above). This also removes any temporary files (`settings.json.*.tmp`) that may remain if a write was interrupted.
 - **Check the contents of a folder before you delete it.** The app never deletes your saved templates or exported folders automatically. However, if you saved them inside the folder where the app is placed or inside `%APPDATA%\card-template-studio`, they may be removed together when you delete that folder or uninstall the app. Move any files you need to another location first.
 
 ### Your controls
