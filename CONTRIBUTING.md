@@ -44,6 +44,7 @@ pwsh scripts/build-msix.ps1
 - 版は `Cargo.toml`、アイコンは `assets/icon.png`、マニフェストは `packaging/Package.appxmanifest.template` から作ります。
 - `-Sign` を付けると、その場で作る自己署名の証明書で署名します。配布には使えません。
 - CI の `Package` は、MSIX に関わる変更を含む PR で、生成から WACK（Windows App Certification Kit）の検査まで行います。合否は、終了コードではなく報告書の `OVERALL_RESULT` で判定します。報告書は artifact に残ります。
+- `scripts/pack-msixupload.ps1` は、作った MSIX とシンボル（PDB）を、Partner Center へ出す `.msixupload` に包みます。リリースのときは、WACK を通したものを GitHub Release に添付します。Store へは、手元で作り直さず、このファイルを出します。
 
 ## 構成の概要
 

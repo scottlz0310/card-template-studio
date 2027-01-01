@@ -69,7 +69,7 @@ try {
     # 前回の生成物だけを消す。
     $msixRoot = Join-Path $repoRoot 'target/msix'
     $layout = Join-Path $msixRoot 'layout'
-    foreach ($name in 'layout', 'card-template-studio_*_x64.msix', 'devcert.pfx', 'wack-report.xml', 'SHA256SUMS.txt') {
+    foreach ($name in 'layout', 'card-template-studio_*_x64.msix*', 'devcert.pfx', 'wack-report.xml') {
         Get-Item (Join-Path $msixRoot $name) -ErrorAction Ignore | Remove-Item -Recurse -Force
     }
     $images = Join-Path $layout 'Images'

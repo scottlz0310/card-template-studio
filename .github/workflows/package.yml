@@ -1,9 +1,16 @@
 name: Package
 
 # x64 の MSIX を作り、WACK（Windows App Certification Kit）で検査して、報告書と一緒に artifact へ保存する。
-# 署名はこのジョブで作る自己署名で、配布には使えない。
+# 検査を通した MSIX は、Partner Center へ出す .msixupload に包む。
+# 署名はこのジョブで作る自己署名で、配布には使えない（Store に出すと、Partner Center が署名し直す）。
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: リリースのタグ（例 v0.3.0）。このタグのコミットから作り、版の一致を確かめる
+        required: true
+        type: string
   pull_request:
     # MSIX の中身と作り方に関わる変更だけで動かす。Cargo.toml は版の更新を含むので、
     # リリース準備の PR でも動き、タグを付ける前に不合格を検出できる。
@@ -12,6 +19,8 @@ on:
       - packaging/Package.appxmanifest.template
       - scripts/build-msix.ps1
       - scripts/assert-wack-report.ps1
+      - scripts/pack-msixupload.ps1
+      - scripts/check-symbols.ps1
       - assets/icon.png
       - build.rs
       - Cargo.toml
@@ -19,8 +28,8 @@ on:
       - rust-toolchain.toml
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: package-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -33,7 +42,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
           persist-credentials: false
+
+      - name: 版がタグと一致することを確認
+        if: inputs.tag
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          $version = (cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ("v$version" -ne $env:TAG) { throw "Cargo.toml の版 '$version' が、タグ '$env:TAG' と一致しません" }
 
       - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
@@ -67,11 +86,17 @@ jobs:
           & $appcert test -appxpackagepath $msix.FullName -reportoutputpath $report
           ./scripts/assert-wack-report.ps1 -ReportPath $report -ExpectedVersion ($msix.BaseName -split '_')[1]
 
-      - name: MSIX のハッシュを記録
+      - name: .msixupload を作成
         shell: pwsh
+        run: ./scripts/pack-msixupload.ps1
+
+      - name: ハッシュを記録
+        shell: bash
+        working-directory: target/msix
         run: |
-          $msix = Get-Item target/msix/card-template-studio_*_x64.msix
-          "$((Get-FileHash $msix -Algorithm SHA256).Hash)  $($msix.Name)" | Set-Content target/msix/SHA256SUMS.txt -Encoding utf8NoBOM
+          for file in card-template-studio_*_x64.msix card-template-studio_*_x64.msixupload; do
+            sha256sum -b "$file" > "$file.sha256"
+          done
 
       # 不合格のときも、原因を読めるように報告書を保存する。
       - name: artifact へ保存
@@ -80,8 +105,7 @@ jobs:
         with:
           name: card-template-studio-msix-x64
           path: |
-            target/msix/card-template-studio_*_x64.msix
-            target/msix/SHA256SUMS.txt
+            target/msix/card-template-studio_*_x64.msix*
             target/msix/wack-report.xml
           if-no-files-found: error
           retention-days: 30

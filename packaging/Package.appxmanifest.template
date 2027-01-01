@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   MSIX のパッケージマニフェスト。__PACKAGE_VERSION__ は scripts/build-msix.ps1 が Cargo.toml の版で置き換える。
-  Identity、DisplayName、PublisherDisplayName は、Partner Center の登録値と一致させる。
-  Publisher と PublisherDisplayName は開発者アカウントの登録値。Identity の Name と DisplayName は予約前の仮の値で、
-  アプリ名を予約したら、割り当てられた値に直す（#157）。
+  Identity、DisplayName、PublisherDisplayName は、Partner Center の登録値と一致させる（Store ID: 9P38P9J59R86）。
+  DisplayName は、予約した名前（「カードテンプレート工房」「card-template-studio」）のどちらかにする。
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
