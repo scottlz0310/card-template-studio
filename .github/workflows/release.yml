@@ -1,7 +1,7 @@
 name: Release
 
 # main のリリースコミットから draft Release を作り、Windows の ZIP と、Store へ出す .msixupload を、
-# checksum と一緒に添付して検証した後に公開する。PR では公開権限を使わずビルドと asset 構造だけを検証する。
+# checksum と一緒に添付して検証した後に公開する。PR では公開権限を使わず、ビルド・asset 構造・MSIX だけを検証する。
 on:
   push:
     branches: [main]
@@ -95,9 +95,10 @@ jobs:
           path: release-assets/
           if-no-files-found: error
 
+  # build と同じく PR でも動かす。リリースで初めて動く経路を残さず、スキップも出さないため。
   package:
     needs: draft
-    if: needs.draft.outputs.release_state == 'draft'
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.draft.outputs.release_state == 'draft') }}
     uses: ./.github/workflows/package.yml
     permissions:
       contents: read

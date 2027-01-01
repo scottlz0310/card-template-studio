@@ -8,12 +8,13 @@ on:
   workflow_call:
     inputs:
       tag:
-        description: リリースのタグ（例 v0.3.0）。このタグのコミットから作り、版の一致を確かめる
-        required: true
+        description: リリースのタグ（例 v0.3.0）。このタグのコミットから作り、版の一致を確かめる。PR では空
+        required: false
+        default: ""
         type: string
   pull_request:
-    # MSIX の中身と作り方に関わる変更だけで動かす。Cargo.toml は版の更新を含むので、
-    # リリース準備の PR でも動き、タグを付ける前に不合格を検出できる。
+    # MSIX の中身と作り方に関わる変更だけで動かす。Cargo.toml と Cargo.lock の変更（リリース準備の PR を
+    # 含む）では、release.yml がこのワークフローを呼ぶので、ここには書かない。
     paths:
       - .github/workflows/package.yml
       - packaging/Package.appxmanifest.template
@@ -23,7 +24,6 @@ on:
       - scripts/check-symbols.ps1
       - assets/icon.png
       - build.rs
-      - Cargo.toml
       - package.json
       - rust-toolchain.toml
 
