@@ -33,6 +33,18 @@ cargo test --workspace
 CI でも `bun run check`、Rust の format と Clippy、`cargo llvm-cov` による Rust のテストとカバレッジを確認します。
 Lefthook はコミット前に変更されたファイルの Biome、Rust ファイルの format と Clippy を実行し、push 前に `cargo test` を実行します。
 
+## MSIX パッケージ
+
+Microsoft Store での公開（#157）に向けた MSIX を、次のコマンドで `target/msix` に作ります。Windows と PowerShell 7 が必要です。
+
+```sh
+pwsh scripts/build-msix.ps1
+```
+
+- 版は `Cargo.toml`、アイコンは `assets/icon.png`、マニフェストは `packaging/Package.appxmanifest.template` から作ります。
+- `-Sign` を付けると、その場で作る自己署名の証明書で署名します。配布には使えません。
+- CI の `Package` は、MSIX に関わる変更を含む PR で、生成から WACK（Windows App Certification Kit）の検査まで行います。合否は、終了コードではなく報告書の `OVERALL_RESULT` で判定します。報告書は artifact に残ります。
+
 ## 構成の概要
 
 - `src/tpl.rs`: .TPL ファイルのバイナリ解析・デシリアライズ・シリアライズ

@@ -8,5 +8,12 @@
     "github>scottlz0310/renovate-config//presets/package-managers/bun",
     "github>scottlz0310/renovate-config//presets/tools/biome",
     "github>scottlz0310/renovate-config//presets/tools/lefthook"
+  ],
+  "packageRules": [
+    {
+      "description": "winapp CLI（MSIX の生成）は、挙動の変化が配布物に直結するため、他の依存と束ねない",
+      "matchPackageNames": ["@microsoft/winappcli"],
+      "groupName": "winapp CLI"
+    }
   ]
 }

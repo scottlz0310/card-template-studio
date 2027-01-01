@@ -1,0 +1,87 @@
+name: Package
+
+# x64 の MSIX を作り、WACK（Windows App Certification Kit）で検査して、報告書と一緒に artifact へ保存する。
+# 署名はこのジョブで作る自己署名で、配布には使えない。
+on:
+  workflow_dispatch:
+  pull_request:
+    # MSIX の中身と作り方に関わる変更だけで動かす。Cargo.toml は版の更新を含むので、
+    # リリース準備の PR でも動き、タグを付ける前に不合格を検出できる。
+    paths:
+      - .github/workflows/package.yml
+      - packaging/Package.appxmanifest.template
+      - scripts/build-msix.ps1
+      - scripts/assert-wack-report.ps1
+      - assets/icon.png
+      - build.rs
+      - Cargo.toml
+      - package.json
+      - rust-toolchain.toml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  msix:
+    name: MSIX と WACK
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          version: 2026.12.21
+
+      - name: 依存関係をインストール
+        run: bun install --frozen-lockfile
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: MSIX を生成
+        shell: pwsh
+        run: ./scripts/build-msix.ps1 -Sign
+
+      # WACK はパッケージをインストールして検査するので、署名した証明書を信頼済みにする。
+      - name: 自己署名の証明書を信頼
+        shell: pwsh
+        run: |
+          $password = ConvertTo-SecureString 'password' -AsPlainText -Force
+          Import-PfxCertificate -FilePath target/msix/devcert.pfx -CertStoreLocation Cert:\LocalMachine\TrustedPeople -Password $password | Out-Null
+
+      - name: WACK を実行
+        shell: pwsh
+        run: |
+          $msix = Get-Item target/msix/card-template-studio_*_x64.msix
+          $report = Join-Path $msix.DirectoryName 'wack-report.xml'
+          $appcert = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          & $appcert reset
+          & $appcert test -appxpackagepath $msix.FullName -reportoutputpath $report
+          ./scripts/assert-wack-report.ps1 -ReportPath $report -ExpectedVersion ($msix.BaseName -split '_')[1]
+
+      - name: MSIX のハッシュを記録
+        shell: pwsh
+        run: |
+          $msix = Get-Item target/msix/card-template-studio_*_x64.msix
+          "$((Get-FileHash $msix -Algorithm SHA256).Hash)  $($msix.Name)" | Set-Content target/msix/SHA256SUMS.txt -Encoding utf8NoBOM
+
+      # 不合格のときも、原因を読めるように報告書を保存する。
+      - name: artifact へ保存
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: card-template-studio-msix-x64
+          path: |
+            target/msix/card-template-studio_*_x64.msix
+            target/msix/SHA256SUMS.txt
+            target/msix/wack-report.xml
+          if-no-files-found: error
+          retention-days: 30
