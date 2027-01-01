@@ -21,6 +21,8 @@ serde_json = "1.0.157"
 winres = "0.1.12"
 
 [profile.release]
+# Store のクラッシュ分析で、関数名と行番号を読めるようにする。情報は PDB に入り、exe には入らない。
+debug = "line-tables-only"
 opt-level = 3
 
 [dev-dependencies]

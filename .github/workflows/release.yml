@@ -1,7 +1,7 @@
 name: Release
 
-# main のリリースコミットから draft Release を作り、Windows の ZIP・checksum を
-# 添付して検証した後に公開する。PR では公開権限を使わずビルドと asset 構造だけを検証する。
+# main のリリースコミットから draft Release を作り、Windows の ZIP と、Store へ出す .msixupload を、
+# checksum と一緒に添付して検証した後に公開する。PR では公開権限を使わず、ビルド・asset 構造・MSIX だけを検証する。
 on:
   push:
     branches: [main]
@@ -95,8 +95,18 @@ jobs:
           path: release-assets/
           if-no-files-found: error
 
+  # build と同じく PR でも動かす。リリースで初めて動く経路を残さず、スキップも出さないため。
+  package:
+    needs: draft
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.draft.outputs.release_state == 'draft') }}
+    uses: ./.github/workflows/package.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ needs.draft.outputs.tag_name }}
+
   attach:
-    needs: [draft, build]
+    needs: [draft, build, package]
     if: needs.draft.outputs.release_state == 'draft'
     runs-on: ubuntu-latest
     permissions:
@@ -116,11 +126,29 @@ jobs:
           path: release-assets
           merge-multiple: true
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: card-template-studio-msix-x64
+          path: msix
+
+      # MSIX は自己署名で、そのままでは配布に使えないため、添付しない。
+      - name: Collect the Store package
+        run: mv -- msix/*.msixupload msix/*.msixupload.sha256 msix/wack-report.xml release-assets/
+
       - name: Attach assets to draft Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: sh scripts/attach-release-assets.sh "$TAG" "$TARGET_SHA" release-assets
+
+      - name: Verify attached assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "$TAG" --dir attached
+          diff -r release-assets attached
+          cd attached && sha256sum -c -- *.sha256
 
   finalize:
     needs: [draft, attach]
