@@ -223,6 +223,29 @@ fn load_app_icon() -> Option<egui::IconData> {
 }
 
 #[cfg(test)]
+mod font_tests {
+    use super::*;
+
+    /// Windows のフォントに頼ると、四角になったり端末で変わったりする記号は、同梱のフォントで描く
+    #[test]
+    fn symbol_icons_are_drawn_with_bundled_fonts() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        ctx.run_ui(Default::default(), |_| {})
+            .textures_delta
+            .clear();
+        ctx.fonts_mut(|fonts| {
+            for icon in ['⬉', '☰', '🖼', '🗺', '💾', '📂', '🔒'] {
+                assert!(
+                    fonts.has_glyph(&egui::FontId::proportional(14.0), icon),
+                    "同梱のフォントに {icon} が無い"
+                );
+            }
+        });
+    }
+}
+
+#[cfg(test)]
 mod cli_tests {
     use super::*;
 

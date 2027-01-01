@@ -10,7 +10,8 @@ readme = "README.md"
 
 [dependencies]
 eframe = { version = "0.38.1", features = ["persistence"] }
-egui = "0.38.1"
+# 記号フォントは既定では入らない。Windows のフォントに任せると、⬉ や ☰ が四角になる
+egui = { version = "0.38.1", features = ["monochrome_emoji_fonts"] }
 encoding_rs = "0.8.44"
 rfd = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["png"] }

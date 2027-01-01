@@ -17,6 +17,10 @@
 - CI の Codecov アップロードから、使われていない `CODECOV_TOKEN` の指定を削除し、OIDC 認証（`use_oidc: true`）だけにしました。
 - Bun の版を `.bun-version` から `mise.toml` に移し、CI は `oven-sh/setup-bun` の代わりに `jdx/mise-action` で Bun を入れるようにしました。開発では `mise install` が必要です。
 
+### Fixed
+
+- ツールバーの「選択」と「項目の行」のアイコンが、四角で表示されていたのを直した（最初の公開版 v0.1.1 から）。記号は、Windows のフォントに頼らず、同梱のフォントで描く (#166)
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
