@@ -65,9 +65,13 @@ try {
     cargo build --release --locked --target $rustTarget
     if ($LASTEXITCODE -ne 0) { throw "cargo build が失敗しました (exit $LASTEXITCODE)" }
 
-    $msixRoot = Join-Path $metadata.target_directory 'msix'
-    if (Test-Path $msixRoot) { Remove-Item $msixRoot -Recurse -Force }
+    # CARGO_TARGET_DIR は他のプロジェクトと共有されることがあるため、出力先はリポジトリの中に固定し、
+    # 前回の生成物だけを消す。
+    $msixRoot = Join-Path $repoRoot 'target/msix'
     $layout = Join-Path $msixRoot 'layout'
+    foreach ($name in 'layout', 'card-template-studio_*_x64.msix', 'devcert.pfx', 'wack-report.xml', 'SHA256SUMS.txt') {
+        Get-Item (Join-Path $msixRoot $name) -ErrorAction Ignore | Remove-Item -Recurse -Force
+    }
     $images = Join-Path $layout 'Images'
     New-Item -ItemType Directory -Path $images | Out-Null
 
