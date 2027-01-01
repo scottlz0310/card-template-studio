@@ -9,6 +9,7 @@
 - プライバシーポリシー（`docs/privacy-policy.md`、日英併記）を追加し、保存する設定、保存先、保持と削除、通信がないことをまとめた。README の「設定ファイルを使わない」という誤記と、保存する項目の表の漏れも直した。
 - Microsoft Store での公開に向けて、MSIX パッケージを作るスクリプト（`scripts/build-msix.ps1`）と、CI での生成と WACK の検査（`Package`）を追加した。プライバシーポリシーに、Store 版の設定の保存先と、アンインストールしたときの扱いを追記した (#157)
 - リリースのときに、Microsoft Store へ提出するファイル（`.msixupload`）を作り、WACK の報告書と一緒に GitHub Release に添付するようにした。クラッシュ分析で関数名と行番号を読めるように、シンボルを同梱する (#157)
+- Microsoft Store の掲載情報、審査担当者への説明、提出の手順を `docs/store-submission.md` にまとめ、掲載用のスクリーンショットを追加した (#157)
 
 ### Changed
 
